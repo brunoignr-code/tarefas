@@ -72,7 +72,13 @@ Em Config. > Lembretes com o app fechado, marque "Receber neste aparelho" em cad
 - Concluir, Adiar e Amanhã na notificação não abrem o app (desde a v15): o service worker registra no aparelho e avisa o servidor. Sem internet, a mudança sobe quando o app abrir.
 - Sem widget Android, Google Agenda, listas compartilhadas ou importação direta do To Do.
 
-## Estado do projeto (21 de novembro de 2026, v38)
+## Estado do projeto (23 de novembro de 2026, v39)
+
+### v39, 23 de novembro: fora das buscas
+
+O app, a página de testes das regras e a do servidor ganharam `<meta name="robots" content="noindex, nofollow, noarchive">`: o Google e os outros buscadores não mostram mais essas páginas nos resultados (se já estiverem lá, saem na próxima visita do robô, em dias ou semanas). Não se usa `robots.txt` de propósito: ele impediria o robô de ler a página e ver o `noindex`. Não tira o endereço da internet: quem tiver o link continua abrindo (e vendo um app vazio). O repositório no github.com continua público e pode aparecer em buscas; deixá-lo privado exigiria um plano pago do GitHub para manter o GitHub Pages.
+
+## Estado anterior (21 de novembro de 2026, v38)
 
 ### v38, 21 de novembro: o lembrete vai para o novo dia da tarefa
 
