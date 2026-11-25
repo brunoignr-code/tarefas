@@ -8,7 +8,6 @@ import { DEFAULT_PUSH_SETTINGS, normalizePushSettings, pushKey } from './push-co
 import {
   currentSubscription, disablePush, enablePush, fetchPushState, pushSupported, refreshSubscription, savePushSettings, sendPushTest, uploadSchedule,
 } from './push.js';
-import { parseQuickAdd } from './parse.js';
 import {
   ACCENTS, CHROME, DEFAULT_ACCENT, DEFAULT_MODE, MODES, accentVars, normalizeAccent, normalizeMode, resolveMode,
 } from './theme.js';
@@ -27,7 +26,7 @@ import {
 const INBOX = 'inbox';
 // Atualize junto com CACHE em sw.js a cada publicação.
 const APP_NAME = 'Minha lista de afazeres';
-const APP_VERSION = 'v39 · 23/11/2026';
+const APP_VERSION = 'v40 · 25/11/2026';
 const WEEKDAYS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 const WEEKDAYS_FULL = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
 const FREQ_LABELS = {
@@ -327,14 +326,14 @@ function sortTasks(tasks, mode = 'manual') {
 
 /* ---------- Ações sobre tarefas ---------- */
 
-async function addTask(title, context, parsed = null, extra = {}) {
+async function addTask(title, context, values = null, extra = {}) {
   const result = applyEdit(null, {
     title,
     listId: context.listId || defaultListId(),
-    when: parsed?.when || context.when || null,
-    until: parsed?.until || null,
-    remindAt: parsed?.remindAt || null,
-    repeat: parsed?.repeat || null,
+    when: values?.when || context.when || null,
+    until: values?.until || null,
+    remindAt: values?.remindAt || null,
+    repeat: values?.repeat || null,
     notes: extra.notes || '',
   }, today());
   if (result.error) return null;
@@ -1002,45 +1001,24 @@ const quickAdd = (placeholder, context) => `
     </div>
   </div>`;
 
-/** O que foi entendido no texto digitado, ou nada se a função estiver desligada. */
-function quickParse(text) {
-  if (state.settings.parseDates === false || !text.trim() || text === state.quickIgnore) return null;
-  const parsed = parseQuickAdd(text, today(), localDateTime().slice(11));
-  return parsed.matched ? parsed : null;
-}
-
-/** Valores finais da tarefa nova: o texto entendido, a tela atual e os botões de um toque. */
+/**
+ * Valores finais da tarefa nova: a tela atual e os botões de um toque.
+ * v40: o texto digitado fica como está (sem tirar data, hora ou repetição dele).
+ */
 function quickValues(text, form) {
-  const parsed = quickParse(text);
   const quick = state.quick || {};
   const context = { listId: form?.dataset.list || '', when: form?.dataset.when || '' };
-  let when = quick.when !== undefined ? quick.when : (parsed?.when || context.when || null);
-  let remindAt = parsed?.remindAt || null;
-  if (remindAt && quick.when) {
-    remindAt = `${quick.when}T${remindAt.slice(11)}`;
-  } else if (remindAt && !parsed.when && quick.when === undefined && context.when) {
-    // Só a hora, sem o dia ("pagar luz 10h"): Quando e lembrete ficam no mesmo dia; senão o
-    // lembrete deixa de seguir o Quando na janela da tarefa. Num dia futuro da tela (Próximos),
-    // vale esse dia; em Hoje, o dia da hora (amanhã, se a hora de hoje já passou).
-    if (context.when > today()) remindAt = `${context.when}T${remindAt.slice(11)}`;
-    else when = remindAt.slice(0, 10);
-  }
-  const repeat = quick.repeat !== undefined ? quick.repeat : (parsed?.repeat || null);
-  // Repetição em dias da semana: o Quando vai para o primeiro dia marcado (o lembrete do mesmo dia vai junto).
-  if (repeat?.freq === 'weekly' && repeat.weekdays?.length) {
-    const base = when || (remindAt ? remindAt.slice(0, 10) : null);
-    const day = base && firstOnWeekdays(repeat.weekdays, base);
-    if (day) {
-      if (remindAt && remindAt.slice(0, 10) === base) remindAt = `${day}T${remindAt.slice(11)}`;
-      when = day;
-    }
+  let when = quick.when !== undefined ? quick.when : (context.when || null);
+  const repeat = quick.repeat !== undefined ? quick.repeat : null;
+  // Repetição em dias da semana: o Quando vai para o primeiro dia marcado.
+  if (repeat?.freq === 'weekly' && repeat.weekdays?.length && when) {
+    when = firstOnWeekdays(repeat.weekdays, when) || when;
   }
   return {
-    parsed,
-    title: parsed ? parsed.title : text.trim(),
+    title: text.trim(),
     when,
-    until: parsed?.until || null,
-    remindAt,
+    until: null,
+    remindAt: null,
     repeat,
     listId: quick.listId || context.listId || defaultListId(),
   };
@@ -1066,12 +1044,10 @@ function renderQuickPreview() {
   if (text.trim()) {
     rows.push(`<div class="qp-title">${escapeHtml(v.title || '…')}</div>`);
     if (v.when) rows.push(`<div><span>Quando</span>${escapeHtml(formatDate(v.when).toLowerCase())}</div>`);
-    if (v.remindAt) rows.push(`<div><span>Lembrar</span>${escapeHtml(v.remindAt.slice(0, 10) === (v.when || today()) ? `às ${v.remindAt.slice(11)}` : formatDateTime(v.remindAt).toLowerCase())}</div>`);
     if (v.repeat) rows.push(`<div><span>Repetir</span>${escapeHtml(repeatLabel({ interval: 1, ...v.repeat }))}</div>`);
-    if (v.until) rows.push(`<div><span>Até</span>${escapeHtml(formatDate(v.until).toLowerCase())}</div>`);
   }
   box.innerHTML = `
-    ${rows.length ? `<div class="qp-head"><h3>Entendi assim</h3>${v.parsed ? '<button type="button" class="link" data-action="quick-ignore">Usar o texto como está</button>' : ''}</div>
+    ${rows.length ? `<div class="qp-head"><h3>Vai ficar assim</h3></div>
     <div class="qp-ramo">${rows.join('')}</div>` : ''}
     <div class="fit-box"><div class="qp-chips">
       <span class="lead">Um toque:</span>
@@ -1138,7 +1114,6 @@ function closeAnotar({ back = true } = {}) {
   document.body.classList.remove('anotar-open');
   setAnotarInert(false);
   state.quick = {};
-  state.quickIgnore = '';
   state.quickNotes = '';
   const input = $('#quick-input');
   if (input) { input.value = ''; input.blur(); }
@@ -1333,7 +1308,7 @@ function todayView() {
   if (empty) {
     body = `
     <div class="tips">
-      <div class="tip"><i aria-hidden="true"></i><p>Escreva como fala: <span class="ex">pagar luz sexta 9h</span> ou <span class="ex">academia toda segunda 7h</span>. A data, a hora e o lembrete saem sozinhos.</p></div>
+      <div class="tip"><i aria-hidden="true"></i><p>Anote só o texto. Use <b class="ex">Hoje</b> ou <b class="ex">Amanhã</b> logo abaixo, ou abra a tarefa para escolher dia, hora e lembrete.</p></div>
       <div class="tip"><i aria-hidden="true"></i><p>Deslize uma tarefa para a <b class="ex">direita</b> para concluir e para a <b class="ex">esquerda</b> para ${swipeLeft() === 'tomorrow' ? 'adiar para amanhã' : 'mandar para a Lixeira'}.</p></div>
       <div class="tip"><i aria-hidden="true"></i><p>Toque para abrir. <b class="ex">Segure</b> para ver todas as opções: mover, duplicar, excluir.</p></div>
     </div>`;
@@ -1501,7 +1476,7 @@ function upcomingView() {
   return `
     ${pageHero({ kicker: 'Próximos dias', title: escapeHtml(titles[mode]), tools: `${heroSearch()}${heroSelect(tasks)}`, extra: tabs })}
     ${body}
-    ${quickAdd('Anotar com data: “sexta 9h”…', { when: mode === 'calendar' && state.calDay > today() ? state.calDay : addDays(today(), 1) })}`;
+    ${quickAdd('Anotar…', { when: mode === 'calendar' && state.calDay > today() ? state.calDay : addDays(today(), 1) })}`;
 }
 
 function importantView() {
@@ -2446,7 +2421,6 @@ function settingsView(page) {
     <section class="panel">
       <span class="lbl">A semana começa no</span>
       ${segmented('Início da semana', 'set-week-start', [[0, 'Domingo'], [1, 'Segunda']], Number(state.settings.weekStart) === 1 ? 1 : 0)}
-      ${switchRow('parse-dates', 'Entender datas ao digitar', '“pagar luz sexta 9h” vira data e lembrete', state.settings.parseDates !== false)}
       ${switchRow('confirm-delete', 'Perguntar antes de excluir', 'Antes de mandar uma tarefa para a Lixeira', !!state.settings.confirmDelete)}
       <div class="sr" style="display:block"><span>Deslizar para a esquerda</span>
         <div style="margin-top:8px">${segmented('Deslizar para a esquerda', 'set-swipe-left', [['tomorrow', 'Adiar para amanhã'], ['trash', 'Mandar para a Lixeira']], swipeLeft())}</div></div>
@@ -4729,12 +4703,6 @@ const clickActions = {
   },
   'quick-repeat': () => openQuickRepeat(),
   'quick-list': () => openQuickList(),
-  'quick-ignore': () => {
-    const input = $('#quick-input');
-    state.quickIgnore = input.value;
-    renderQuickPreview();
-    input.focus();
-  },
   export: exportData,
   import: () => $('#import-file').click(),
 };
@@ -4761,7 +4729,6 @@ document.addEventListener('submit', async (event) => {
     // "Anotar e abrir" e "Anotar outra" na folha; o Enter segue Config. › Geral › Depois de anotar.
     const after = event.submitter?.dataset.after || afterAdd();
     const notes = state.quickNotes || '';
-    state.quickIgnore = '';
     state.quick = {};
     state.quickNotes = '';
     const newTaskId = await addTask(v.title || text.trim(), { listId: v.listId, when: null }, v, { notes });
@@ -4938,8 +4905,6 @@ document.addEventListener('change', async (event) => {
     await changePushSettings({ digest: target.checked });
   } else if (target.id === 'push-digest-time' && target.value) {
     await changePushSettings({ digestTime: target.value });
-  } else if (target.id === 'parse-dates') {
-    await saveSettings({ parseDates: target.checked });
   } else if (target.id === 'confirm-delete') {
     await saveSettings({ confirmDelete: target.checked });
   } else if (target.id === 'default-list') {
@@ -5277,11 +5242,10 @@ async function createFromShare(title, text, url) {
   const notes = [title ? text : rest.join('\n'), text.includes(url) ? '' : url]
     .map((part) => part.trim()).filter(Boolean).join('\n');
   // v22: abre a folha de anotar já com o texto; o resto (e o link) vai para a nota da tarefa.
-  // Como antes: sem data, na lista padrão e sem interpretar o texto (dá para mudar nos botões de um toque).
+  // Como antes: sem data e na lista padrão (dá para mudar nos botões de um toque).
   const typed = first.trim().slice(0, 200) || 'Compartilhado';
   state.quick = { when: null };
   openAnotar({ text: typed, notes });
-  state.quickIgnore = typed;
   renderQuickPreview();
 }
 

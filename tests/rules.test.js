@@ -6,7 +6,6 @@ import {
   ACCENTS, accentVars, contrast, isHexColor, normalizeAccent, normalizeMode, resolveMode,
 } from '../js/theme.js';
 import { changedSince, merge, stamp, stampAll, toWire } from '../js/sync-core.js';
-import { parseQuickAdd } from '../js/parse.js';
 import {
   activeReminder, cleanTags, insistStep, isUrgent, notifyMark, reminderTimes, shownReminder,
 } from '../js/rules.js';
@@ -330,41 +329,6 @@ test('Matriz: urgente quando Quando chegou ou o prazo vence em 2 dias', () => {
   eq(isUrgent({ deadline: '2026-11-05', when: '2026-11-03' }, TODAY), false);
 });
 
-const parse = (text, now = '10:00') => parseQuickAdd(text, TODAY, now);
-
-test('Datas digitadas: dia da semana e horário', () => {
-  const r = parse('Pagar luz sexta 9h');
-  eq([r.title, r.when, r.remindAt], ['Pagar luz', '2026-11-06', '2026-11-06T09:00']);
-  eq(parse('Ligar na segunda-feira às 14:30').remindAt, '2026-11-02T14:30');
-});
-
-test('Datas digitadas: amanhã, dia do mês e data com barra', () => {
-  eq(parse('Comprar pão amanhã').when, '2026-11-03');
-  eq(parse('Dia 24 8h psiquiatra').when, '2026-11-24');
-  eq(parse('Pagar dia 1').when, '2026-12-01');
-  eq(parse('Renovar 10/03').when, '2027-03-10');
-  eq(parse('Viagem 31/02').matched, false);
-});
-
-test('Datas digitadas: só horário vai para hoje ou amanhã', () => {
-  eq(parse('Remédio 22h').remindAt, '2026-11-02T22:00');
-  eq(parse('Remédio 8h').remindAt, '2026-11-03T08:00');
-  eq(parse('Remédio 8h').when, undefined);
-});
-
-test('Datas digitadas: repetição e prazo', () => {
-  const r = parse('Lavar roupa toda segunda até 30/11');
-  eq([r.title, r.repeat, r.until], ['Lavar roupa', { interval: 1, freq: 'weekly', weekdays: [1] }, '2026-11-30']);
-  eq(parse('Tomar água todo dia').repeat.freq, 'daily');
-});
-
-test('Datas digitadas: textos comuns ficam intactos', () => {
-  ['Comprar 2 kg de arroz', 'Ter que ligar pro dom', 'Ver até onde vai', 'Hojeeee festa'].forEach((text) => {
-    const r = parse(text);
-    if (r.matched || r.title !== text) throw new Error(`mexeu em "${text}"`);
-  });
-});
-
 
 /* ---------- Lote B: vários lembretes, insistência e agenda do push ---------- */
 
@@ -487,12 +451,6 @@ test('Concluir e ir para a próxima: semanal vai para o próximo dia da semana',
   eq([completeTask(saturday, TODAY, 'x').task.when, completeTask(saturday, TODAY, 'x').task.remindAt], ['2026-11-07', '2026-11-07T06:30']);
 });
 
-test('Datas digitadas: "todo sábado 6h30" começa no próximo sábado', () => {
-  eq([parse('Faxina todo sábado 6h30').when, parse('Faxina todo sábado 6h30').remindAt], ['2026-11-07', '2026-11-07T06:30']);
-  eq(parse('Reunião toda segunda 9h').remindAt, '2026-11-09T09:00');
-  eq(parse('Reunião toda segunda 11h').remindAt, '2026-11-02T11:00');
-});
-
 test('Pular ocorrência segue o calendário da série', () => {
   const task = make({ when: '2026-11-02', repeat: { freq: 'daily', interval: 3 } });
   eq(skipOccurrence(task, TODAY).when, '2026-11-05');
@@ -576,11 +534,7 @@ test('v37: adiamento antigo não toca depois de mudar a data', () => {
   eq([next.remindAt, next.extraReminders], ['2026-11-21T09:00', ['2026-11-21T15:00']]);
 });
 
-test('Quinzenal: digitar e concluir', () => {
-  const r = parse('Lavar roupa de cama quinzenal');
-  eq([r.title, r.repeat], ['Lavar roupa de cama', { interval: 2, freq: 'weekly' }]);
-  eq(parse('Regar plantas a cada duas semanas').repeat.interval, 2);
-  eq(parse('Faxina quinzenalmente').repeat.freq, 'weekly');
+test('Quinzenal: concluir', () => {
   const task = make({ when: '2026-11-07', repeat: { freq: 'weekly', interval: 2, weekdays: [6] } });
   eq(completeTask(task, '2026-11-07', 'x').task.when, '2026-11-21');
 });
@@ -604,39 +558,6 @@ test('Dias da semana: a série anda pelos dias marcados', () => {
   eq(completeTask(first, '2026-11-04', 'x').task.when, '2026-11-09');
   const workdays = make({ when: '2026-11-06', repeat: { freq: 'weekly', interval: 1, weekdays: [1, 2, 3, 4, 5] } });
   eq(completeTask(workdays, '2026-11-06', 'x').task.when, '2026-11-09');
-});
-
-test('Datas digitadas: vários dias da semana', () => {
-  const r = parse('Academia toda segunda e quarta 7h');
-  eq([r.title, r.repeat, r.when, r.remindAt], ['Academia', { interval: 1, freq: 'weekly', weekdays: [1, 3] }, '2026-11-04', '2026-11-04T07:00']);
-  eq(parse('Inglês todas as terças e quintas').repeat.weekdays, [2, 4]);
-  eq(parse('Inglês terças e quintas-feiras').repeat.weekdays, [2, 4]);
-  eq(parse('Correr segundas, quartas e sextas').repeat.weekdays, [1, 3, 5]);
-  eq(parse('Correr às segundas, quartas e sextas 18h').when, TODAY);
-  eq(parse('Feira todo sábado e domingo').repeat.weekdays, [0, 6]);
-  eq(parse('Ler toda segunda-feira, quarta-feira e sexta-feira').title, 'Ler');
-});
-
-test('Datas digitadas: dias úteis, intervalos e fim de semana', () => {
-  const r = parse('Ponto todo dia útil 8h');
-  eq([r.title, r.repeat.weekdays, r.when], ['Ponto', [1, 2, 3, 4, 5], '2026-11-03']);
-  eq(parse('Conferir e-mail dias úteis').repeat.weekdays, [1, 2, 3, 4, 5]);
-  eq(parse('Reunião de segunda a sexta').repeat.weekdays, [1, 2, 3, 4, 5]);
-  eq(parse('Plantão de sexta a domingo').repeat.weekdays, [0, 5, 6]);
-  eq(parse('Faxina todo fim de semana').repeat.weekdays, [0, 6]);
-  eq(parse('Mercado nos fins de semana').repeat.weekdays, [0, 6]);
-  const biweekly = parse('Terapia quinzenal às terças e quintas');
-  eq([biweekly.title, biweekly.repeat], ['Terapia', { interval: 2, freq: 'weekly', weekdays: [2, 4] }]);
-});
-
-test('Datas digitadas: dias úteis contados e dia único continuam como antes', () => {
-  const r = parse('Entregar em 5 dias úteis');
-  eq([r.matched, r.title], [false, 'Entregar em 5 dias úteis']);
-  eq(parse('Reunião segunda').repeat, undefined);
-  eq(parse('Reunião segunda').when, TODAY);
-  eq(parse('Lixo todo domingo').repeat.weekdays, [0]);
-  eq(parse('Lixo todo domingo').when, '2026-11-08');
-  eq(parse('Treino toda segunda 7h', '08:00').when, '2026-11-09');
 });
 
 test('Demonstração: dados de exemplo atuais em qualquer hora do dia, sem lembrete vencido', () => {

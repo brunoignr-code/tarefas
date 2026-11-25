@@ -72,7 +72,15 @@ Em Config. > Lembretes com o app fechado, marque "Receber neste aparelho" em cad
 - Concluir, Adiar e Amanhã na notificação não abrem o app (desde a v15): o service worker registra no aparelho e avisa o servidor. Sem internet, a mudança sobe quando o app abrir.
 - Sem widget Android, Google Agenda, listas compartilhadas ou importação direta do To Do.
 
-## Estado do projeto (23 de novembro de 2026, v39)
+## Estado do projeto (25 de novembro de 2026, v40)
+
+### v40, 25 de novembro: o texto anotado fica como está
+
+A pedido, saiu a leitura de datas no texto: "psicólogo hoje" virava uma tarefa para hoje, quando "hoje" era parte do título. Agora o campo Anotar grava o texto inteiro, sem tirar dia, hora, lembrete, repetição nem Até. A data vem da tela (Hoje põe hoje; Próximos, o dia escolhido; as listas, nenhuma) e dos botões de um toque (Hoje, Amanhã, Repetir, lista); hora e lembrete, da janela da tarefa. Saíram `js/parse.js`, os 9 testes dele, o interruptor "Entender datas ao digitar" de Config. › Geral (a preferência antiga `parseDates` fica guardada e é ignorada), o botão "Usar o texto como está" e a dica "Escreva como fala". A prévia da folha passou a se chamar "Vai ficar assim". Formato dos dados igual.
+
+- **Testado:** 69 testes das regras; no modo demonstração numa origem local (banco apagado depois): "Psicólogo hoje 10h" gravado com esse título, sem lembrete e com o Quando da tela; "Dentista sexta 9h" com Amanhã ficou para amanhã; Config. › Geral sem o interruptor; nenhum erro no console. Não testado no celular real.
+
+## Estado anterior (23 de novembro de 2026, v39)
 
 ### v39, 23 de novembro: fora das buscas
 
@@ -184,7 +192,7 @@ Para mostrar o app a outras pessoas sem os seus dados: **https://brunoignr-code.
 - **O que é dividido na mesma origem foi separado:** as preferências da demo no localStorage ganham o prefixo `demo:` (tema, aviso de notificação escondido, bateria, alarmes); o service worker manda os botões de um lembrete da demo só para a aba da demo (com `?demo=1`) e nunca mexe no banco `tarefas` por causa deles; os avisos e ações do app de verdade não vão para a aba da demo. A inscrição de avisos não é lida nem desfeita.
 - **Dados de exemplo montados na hora** (`js/demo.js`), com datas relativas a hoje: listas Casa, Saúde e Finanças (no grupo Pessoal) e Trabalho; tarefas de hoje e da semana, uma atrasada (prazo ontem) e duas paradas, academia segunda e quarta, e-mails em dias úteis, lembretes, etapas, tags, importantes e concluídas no histórico. Nenhum lembrete começa vencido: o que já passou hoje (academia às 7h, vitamina às 8h) aparece como feito. "Enviar o relatório da semana" avisa 3 minutos depois de abrir, para mostrar o lembrete chegando. Os dados são remontados quando a demo abre num dia diferente.
 - **Faixa no topo:** "Demonstração · os dados são de exemplo e ficam só neste navegador", com **Recomeçar** (volta aos dados de exemplo e às preferências da demo) e **Sair** (abre o app normal).
-- **Desligado na demo:** conta e sincronização, entrar com Google, backup (arquivo e Drive), avisos com o app fechado, alarmes do APK e a conferência da bateria; Config. explica cada um. `sync.js`, `push.js` e `google.js` também recusam qualquer chamada na demo, por garantia. Lembretes com o app aberto funcionam. Anotar ("pagar luz sexta 9h", "toda segunda e quarta") funciona como no app normal.
+- **Desligado na demo:** conta e sincronização, entrar com Google, backup (arquivo e Drive), avisos com o app fechado, alarmes do APK e a conferência da bateria; Config. explica cada um. `sync.js`, `push.js` e `google.js` também recusam qualquer chamada na demo, por garantia. Lembretes com o app aberto funcionam. Anotar funciona como no app normal.
 - **Atenção num aparelho que já tem o app:** a primeira abertura do link depois da publicação ainda pode mostrar o app normal (com os seus dados, sem mexer neles), porque o service worker antigo responde com a versão guardada. Recarregue. Antes de mostrar a alguém no seu celular, abra o link uma vez.
 - **Testado** numa origem local (127.0.0.1) com dados descartáveis, apagados depois: atualização com a v30 já instalada (primeira abertura mostra o app normal, a seguinte já é a demo); banco `tarefas` e localStorage do app normal idênticos antes e depois de usar a demo (inclusive mudando o modo e escondendo o aviso dentro dela); nenhuma requisição ao `tarefas-sync` nem ao Google; anotar "pagar luz sexta 9h" (sexta 9h, lembrete junto) e "aula de inglês toda segunda e quarta 19h" (seg e qua, 19h); o lembrete de 3 minutos vencendo com o app aberto e Concluir pelo cartão; Recomeçar; dados remontados num dia novo; Sair voltando ao app normal com tudo igual; botão de notificação do app normal indo só para a aba normal com a demo aberta ao lado; celular 375 px e notebook, claro e escuro; 75 testes das regras (1 novo: dados de exemplo em várias horas do dia, sem lembrete vencido).
 - **Não testado:** num celular de verdade; a notificação do sistema na demo e os botões dela (o navegador do teste tem notificação bloqueada), inclusive com o app instalado; a demo aberta pelo APK.
@@ -509,7 +517,6 @@ Segue o `ROTEIRO-REDESENHO.md`. Só tela: sem mudança no servidor, no login ou 
 - Repetição a partir da conclusão e "terminar após N vezes".
 - Modos do campo Até em Config.: A (campo único), B (dois campos) e C (fim dentro de Repetir).
 - Arrastar para ordenar em Hoje e nas listas, também pelas setas do teclado.
-- Datas digitadas no campo de adicionar, com prévia e opção de ignorar ("pagar luz sexta 9h", "toda segunda", "até 30/11").
 - Próximos dias em Lista, Calendário, Kanban (por lista) e Matriz (importante × urgente; retirada na v20).
 - "Compartilhar para Tarefas" no Android, atalhos no ícone (Nova tarefa, Próximos dias) e teclas N e / no note.
 - Correção do modo offline, que podia guardar arquivos antigos e exigir várias recargas para mostrar uma versão nova.
@@ -564,7 +571,6 @@ Segue o `ROTEIRO-REDESENHO.md`. Só tela: sem mudança no servidor, no login ou 
 - `js/push-core.js` e `js/push.js`: agenda dos avisos com o app fechado e inscrição do aparelho.
 
 - `js/rules.js`: regras de datas, sem dependência de tela ou banco.
-- `js/parse.js`: entende datas, horários e repetições digitadas.
 - `js/theme.js`: temas e cálculos de cor do marca-texto.
 - `js/db.js`: armazenamento local em IndexedDB.
 - `js/demo.js`: modo demonstração (`?demo=1`): sinal da demo, chaves do localStorage com prefixo e dados de exemplo.
