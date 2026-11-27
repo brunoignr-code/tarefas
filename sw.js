@@ -640,7 +640,7 @@ const { notificationAction } = SW_RULES['actions-core'];
 const { merge, stamp, toWire } = SW_RULES['sync-core'];
 const { buildSchedule, normalizePushSettings } = SW_RULES['push-core'];
 const { activeReminder } = SW_RULES.rules;
-const CACHE = 'tarefas-v40';
+const CACHE = 'tarefas-v41';
 const APP_NAME = 'Minha lista de afazeres';
 const SYNC_URL = 'https://tarefas-sync.brunoignr-code.workers.dev';
 const FILES = [
@@ -888,12 +888,19 @@ async function logPush(database, entry) {
 
 function openDb() {
   return new Promise((resolve, reject) => {
-    // Mesma versão e mesmas tabelas de js/db.js, para não criar um banco vazio.
-    const request = indexedDB.open('tarefas', 1);
+    // v41: abre a versão que existir (sem número), para nunca segurar nem brigar com a atualização
+    // do banco feita pelo app (js/db.js). Só cria as tabelas se o banco ainda não existir.
+    const request = indexedDB.open('tarefas');
     request.onupgradeneeded = () => {
-      ['lists', 'tasks', 'log', 'meta'].forEach((name) => request.result.createObjectStore(name, { keyPath: 'id' }));
+      ['lists', 'tasks', 'log', 'meta', 'notes'].forEach((name) => {
+        if (!request.result.objectStoreNames.contains(name)) request.result.createObjectStore(name, { keyPath: 'id' });
+      });
     };
-    request.onsuccess = () => resolve(request.result);
+    request.onsuccess = () => {
+      const database = request.result;
+      database.onversionchange = () => database.close();
+      resolve(database);
+    };
     request.onerror = () => reject(request.error);
   });
 }

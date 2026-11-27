@@ -5,7 +5,10 @@ import { DEMO } from './demo.js';
 export const SYNC_URL = 'https://tarefas-sync.brunoignr-code.workers.dev';
 const BATCH = 25;
 const MAX_ROUNDS = 40;
-const KINDS = ['tasks', 'lists', 'log'];
+const KINDS = ['tasks', 'lists', 'log', 'notes'];
+// v41: um servidor que ainda não conhece as notas recusa o lote inteiro. Aí as notas ficam só
+// neste aparelho (até o servidor ser atualizado) e o resto continua sincronizando.
+const NEW_KINDS = ['notes'];
 
 // Uma requisição presa (rede ruim no celular) não pode travar a sincronização nem os avisos.
 const REQUEST_TIMEOUT_MS = 20000;
@@ -53,9 +56,12 @@ export async function changePassword(login, token, current, next) {
 /**
  * hooks: state (coleções em memória), config() e saveConfig() com { token, login, since, tombstones },
  * put(kind, record), remove(kind, id), onStatus(), onRemoteChange() e onSynced(), opcional.
+ * onConflict(kind, local, merged), opcional: o texto de uma nota editada aqui (ainda não enviada)
+ * perdeu para uma edição mais nova de outro aparelho; o app guarda uma cópia.
  */
 export function createSync(hooks) {
-  const status = { state: 'idle', message: '', at: null };
+  const status = { state: 'idle', message: '', at: null, notesOff: false };
+  const kinds = () => KINDS.filter((kind) => !(status.notesOff && NEW_KINDS.includes(kind)));
   let running = false;
   let again = false;
   let timer;
@@ -70,7 +76,7 @@ export function createSync(hooks) {
   async function round(config) {
     const records = [];
     const sent = [];
-    KINDS.forEach((kind) => {
+    kinds().forEach((kind) => {
       hooks.state[kind].filter((item) => item._dirty).forEach((item) => {
         if (records.length < BATCH) {
           records.push({ kind, id: item.id, data: toWire(item) });
@@ -78,7 +84,7 @@ export function createSync(hooks) {
         }
       });
     });
-    const deletes = (config.tombstones || []).slice(0, BATCH);
+    const deletes = (config.tombstones || []).filter((item) => kinds().includes(item.kind)).slice(0, BATCH);
 
     const response = await fetch(`${SYNC_URL}/sync`, {
       method: 'POST',
@@ -86,12 +92,20 @@ export function createSync(hooks) {
       body: JSON.stringify({ since: config.since || 0, records, deletes }),
     });
     if (response.status === 401) throw Object.assign(new Error('Sessão encerrada. Saia e entre novamente.'), { fatal: true });
+    const hasNew = [...records, ...deletes].some((item) => NEW_KINDS.includes(item.kind));
+    if (response.status === 400 && hasNew && !status.notesOff) {
+      // Servidor antigo: tenta de novo sem as notas.
+      status.notesOff = true;
+      return true;
+    }
     if (!response.ok) throw new Error('O servidor não respondeu como esperado.');
     const body = await response.json();
 
     let changed = false;
     for (const item of body.records) {
       const list = hooks.state[item.kind];
+      // Tipo que esta versão não conhece (de um app mais novo em outro aparelho): fica no servidor.
+      if (!list) continue;
       const index = list.findIndex((record) => record.id === item.id);
       if (item.deleted) {
         if (index >= 0) {
@@ -102,6 +116,11 @@ export function createSync(hooks) {
       } else {
         const local = index >= 0 ? list[index] : null;
         const merged = merge(local, item.data);
+        // Edição daqui, feita depois da última sincronização completa, que perdeu para outro aparelho.
+        if (item.kind === 'notes' && local?._dirty && local.text && merged.text !== local.text
+          && (local._t?.text || 0) > (config.syncedAt || 0)) {
+          await hooks.onConflict?.(item.kind, local, merged);
+        }
         merged.id = item.id;
         if (JSON.stringify(merged) !== JSON.stringify(local)) {
           if (index >= 0) list[index] = merged; else list.push(merged);
@@ -118,13 +137,14 @@ export function createSync(hooks) {
         await hooks.put(entry.kind, list[index]);
       }
     }
-    config.tombstones = (config.tombstones || []).slice(deletes.length);
+    const gone = new Set(deletes);
+    config.tombstones = (config.tombstones || []).filter((item) => !gone.has(item));
     config.since = body.since;
     await hooks.saveConfig(config);
     if (changed) hooks.onRemoteChange();
 
-    const pending = KINDS.some((kind) => hooks.state[kind].some((item) => item._dirty));
-    return body.more || pending || config.tombstones.length > 0;
+    const pending = kinds().some((kind) => hooks.state[kind].some((item) => item._dirty));
+    return body.more || pending || config.tombstones.some((item) => kinds().includes(item.kind));
   }
 
   async function run() {
@@ -142,10 +162,15 @@ export function createSync(hooks) {
     setStatus('running');
     try {
       let rounds = 0;
+      let startedAt = Date.now();
       while (await round(config)) {
         rounds += 1;
+        startedAt = Date.now();
         if (rounds >= MAX_ROUNDS) throw new Error('A sincronização não terminou. Tente de novo.');
       }
+      // O que foi editado antes do começo da última volta já está no servidor.
+      config.syncedAt = startedAt;
+      await hooks.saveConfig(config);
       setStatus('ok');
       hooks.onSynced?.();
     } catch (error) {

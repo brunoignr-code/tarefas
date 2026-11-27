@@ -641,7 +641,8 @@ const ORIGINS = new Set([
   'http://localhost:8765',
   'http://127.0.0.1:8765',
 ]);
-const KINDS = new Set(['tasks', 'lists', 'log']);
+// v41: notas (rascunhos de texto). App antigo ignora; app novo sem este servidor deixa as notas só no aparelho.
+const KINDS = new Set(['tasks', 'lists', 'log', 'notes']);
 const MAX_BATCH = 25;
 const MAX_RECORD = 64 * 1024;
 const PAGE = 300;
@@ -1565,7 +1566,7 @@ const localHour = (date = new Date()) => Number(new Intl.DateTimeFormat('en-GB',
 /** Mesmo formato do "Exportar" do app, para o "Importar" e o "Restaurar" funcionarem igual. */
 async function backupPayload(env) {
   const { results } = await env.DB.prepare('SELECT kind, id, data FROM items WHERE deleted = 0').all();
-  const payload = { app: 'tarefas', version: 1, exportedAt: new Date().toISOString(), source: 'servidor', lists: [], tasks: [], log: [] };
+  const payload = { app: 'tarefas', version: 1, exportedAt: new Date().toISOString(), source: 'servidor', lists: [], tasks: [], log: [], notes: [] };
   results.forEach((row) => {
     const { _t, ...data } = JSON.parse(row.data);
     if (payload[row.kind]) payload[row.kind].push({ ...data, id: row.id });

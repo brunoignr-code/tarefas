@@ -72,7 +72,24 @@ Em Config. > Lembretes com o app fechado, marque "Receber neste aparelho" em cad
 - Concluir, Adiar e Amanhã na notificação não abrem o app (desde a v15): o service worker registra no aparelho e avisa o servidor. Sem internet, a mudança sobe quando o app abrir.
 - Sem widget Android, Google Agenda, listas compartilhadas ou importação direta do To Do.
 
-## Estado do projeto (25 de novembro de 2026, v40)
+## Estado do projeto (27 de novembro de 2026, v41)
+
+### v41, 27 de novembro: Notas (rascunhos de ideias)
+
+Pedido: uma seção para escrever rascunhos maiores, de ideias e afins. Versão enxuta combinada: texto simples, busca junto com as tarefas, "virar tarefa" e notas fixadas no topo. Nada de formatação, pastas ou anexos.
+
+- **Onde fica:** primeira linha de Listas ("Notas", com a contagem); no notebook, também na barra lateral. Rotas `#notes` (lista) e `#note/<id>` (editor).
+- **Lista:** cartões-folha com título (sem título, a primeira linha faz o papel dele), até 3 linhas do texto com as quebras e quando foi editada. Fixadas em cima, depois as outras, da editada mais recentemente para a mais antiga.
+- **Editor:** tela cheia sem a barra de baixo, título e texto que cresce com o conteúdo (`field-sizing: content`, com reserva em JS), grava sozinho 0,7 s depois da última tecla, ao sair da tela e ao bloquear o celular. Até 50.000 caracteres (o servidor aceita até 64 KB por registro). Nota nova vazia não fica guardada. Enter no título vai para o texto.
+- **Menu ⋯:** fixar/soltar, "Criar tarefa com esta nota" (título vira a tarefa, o resto vai para as anotações dela, na lista padrão; a nota continua), copiar o texto, mandar para a Lixeira (com Desfazer). A Lixeira mostra as notas junto das tarefas; Restaurar tudo e Esvaziar valem para as duas.
+- **Busca:** acha também as notas (título e texto), numa seção "Notas encontradas".
+- **Dados:** tipo novo `notes` na sincronização (`{ id, title, text, pinned, createdAt, updatedAt, deletedAt }`), no Exportar/Importar, no Restaurar com conta e no backup do Drive. Backup de antes da v41 (sem notas) não apaga as notas do aparelho. Demonstração com 3 notas de exemplo (`DEMO_SEED_VERSION` 2).
+- **Banco do aparelho:** IndexedDB versão 2, que cria a tabela `notes`. O service worker passou a abrir o banco sem número de versão (nunca segura nem briga com a atualização). Uma aba antiga aberta segura a atualização: o app avisa "Feche as outras abas" e segue quando ela fecha; abas novas soltam o banco sozinhas (`onversionchange`).
+- **Servidor antigo:** se o Worker ainda não aceita `notes`, ele recusa o lote; o app tenta de novo sem as notas, as tarefas seguem sincronizando e Config. › Conta avisa que as notas estão só no aparelho. App antigo que recebe uma nota de outro aparelho dá erro de sincronização até atualizar; a partir da v41, tipos desconhecidos são ignorados.
+- **Edição em dois aparelhos:** cada campo vence pela hora (igual às tarefas). Se o texto editado aqui, ainda não enviado, perder para outro aparelho, as duas versões ficam em Notas (uma com "(versão deste aparelho)" ou "(versão de outro aparelho)" no título). Não cobre a edição que já tinha subido e foi sobrescrita depois por uma feita offline.
+- **Testado:** 73 testes das regras (4 novos: servidor antigo, tipo desconhecido, conflito com e sem edição nova) e 140 do servidor (6 novos: nota longa, campo mais novo vence, tipo desconhecido recusado, nota grande demais, exclusão, backup do Drive com notas). No modo demonstração numa origem local, no celular (375 px, claro e escuro) e no notebook: criar, gravar sozinho, descartar vazia, fixar, virar tarefa, Lixeira e restaurar, busca. Atualização do banco v1 → v2 com dados e com uma aba antiga aberta. Não testado no celular real nem com dois aparelhos sincronizando.
+
+## Estado anterior (25 de novembro de 2026, v40)
 
 ### v40, 25 de novembro: o texto anotado fica como está
 

@@ -12,6 +12,7 @@ import {
 import { alreadyNotified, buildSchedule, parsePushKey, pushKey } from '../js/push-core.js';
 import { dateChanges, editFields, notificationAction, staleReminder } from '../js/actions-core.js';
 import { demoData } from '../js/demo.js';
+import { createSync } from '../js/sync.js';
 
 const results = [];
 const eq = (actual, expected) => {
@@ -607,6 +608,81 @@ test('v35: botão de notificação já resolvida não age de novo', () => {
   eq(notificationAction(once, 'done', at6).task.status, 'done');
   eq(notificationAction(once, 'tomorrow', at6).resolved, true);
   eq(notificationAction({ ...once, status: 'done' }, 'done', at6).resolved, true);
+});
+
+
+// ---------- v41: sincronização com notas (servidor falso, sem rede) ----------
+const testAsync = async (name, fn) => {
+  try {
+    await fn();
+    results.push({ name, ok: true });
+  } catch (error) {
+    results.push({ name, ok: false, message: error.message });
+  }
+};
+function fakeSync(handler, config = {}) {
+  const state = { tasks: [], lists: [], log: [], notes: [] };
+  const conf = { token: 't', since: 0, tombstones: [], ...config };
+  const conflicts = [];
+  const engine = createSync({
+    state, config: () => conf, saveConfig: async () => {}, put: async () => {}, remove: async () => {},
+    onStatus: () => {}, onRemoteChange: () => {}, onConflict: async (kind, local, merged) => { conflicts.push([kind, local.text, merged.text]); },
+  });
+  const run = async () => {
+    const real = window.fetch;
+    window.fetch = async (url, init) => {
+      const { status = 200, body } = handler(JSON.parse(init.body));
+      return new Response(JSON.stringify(body), { status });
+    };
+    try { await engine.run(); } finally { window.fetch = real; }
+  };
+  return { state, conf, conflicts, engine, run };
+}
+const dirtyNote = (text, time) => ({ id: 'n1', title: '', text, _t: { text: time, title: time }, _dirty: true });
+
+await testAsync('v41: servidor antigo recusa notas; as tarefas sincronizam e as notas ficam no aparelho', async () => {
+  const sent = [];
+  const s = fakeSync((body) => {
+    sent.push(body.records.map((r) => r.kind).join());
+    if (body.records.some((r) => r.kind === 'notes')) return { status: 400, body: { error: 'Registro inválido.' } };
+    return { body: { since: 7, more: false, records: [] } };
+  });
+  s.state.tasks.push({ id: 't1', title: 'x', _t: { title: 1 }, _dirty: true });
+  s.state.notes.push(dirtyNote('rascunho', 1));
+  s.conf.tombstones = [{ kind: 'notes', id: 'velha' }, { kind: 'tasks', id: 'apagada' }];
+  await s.run();
+  eq([s.engine.status.state, s.engine.status.notesOff, s.state.tasks[0]._dirty, s.state.notes[0]._dirty], ['ok', true, false, true]);
+  eq(sent, ['tasks,notes', 'tasks']);
+  // A exclusão de nota espera o servidor novo; a de tarefa foi.
+  eq(s.conf.tombstones, [{ kind: 'notes', id: 'velha' }]);
+});
+
+await testAsync('v41: tipo que esta versão não conhece, vindo do servidor, é ignorado', async () => {
+  const s = fakeSync(() => ({ body: { since: 3, more: false, records: [
+    { kind: 'futuro', id: 'f1', deleted: false, data: { _t: { a: 1 }, a: 1 } },
+    { kind: 'notes', id: 'n2', deleted: false, data: { title: 'De outro aparelho', text: 'oi', _t: { title: 1, text: 1 } } },
+  ] } }));
+  await s.run();
+  eq([s.engine.status.state, s.state.notes.map((n) => n.title)], ['ok', ['De outro aparelho']]);
+});
+
+await testAsync('v41: nota editada aqui que perde para outro aparelho vira cópia', async () => {
+  const s = fakeSync(() => ({ body: { since: 9, more: false, records: [
+    { kind: 'notes', id: 'n1', deleted: false, data: { title: '', text: 'versão do celular', _t: { title: 1, text: 2000 } } },
+  ] } }), { syncedAt: 500 });
+  s.state.notes.push(dirtyNote('versão do note', 1000));
+  await s.run();
+  eq(s.conflicts, [['notes', 'versão do note', 'versão do celular']]);
+  eq(s.state.notes[0].text, 'versão do celular');
+});
+
+await testAsync('v41: sem edição nova aqui, a nota só se atualiza (sem cópia)', async () => {
+  const s = fakeSync(() => ({ body: { since: 9, more: false, records: [
+    { kind: 'notes', id: 'n1', deleted: false, data: { title: '', text: 'nova', _t: { title: 1, text: 2000 } } },
+  ] } }), { syncedAt: 1500 });
+  s.state.notes.push({ ...dirtyNote('antiga', 1000), _dirty: false });
+  await s.run();
+  eq([s.conflicts.length, s.state.notes[0].text], [0, 'nova']);
 });
 
 const failed = results.filter((r) => !r.ok);

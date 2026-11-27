@@ -1,6 +1,8 @@
 // Armazenamento local em IndexedDB. Tudo fica só neste aparelho.
 
-const STORES = ['lists', 'tasks', 'log', 'meta'];
+const STORES = ['lists', 'tasks', 'log', 'meta', 'notes'];
+// v41: versão 2 acrescenta "notes". O service worker abre sem versão e nunca atrapalha a troca.
+const DB_VERSION = 2;
 let database;
 
 function promisify(request) {
@@ -11,12 +13,21 @@ function promisify(request) {
 }
 
 // O app de verdade usa o banco "tarefas"; a demonstração (v31), um banco próprio ("tarefas-demo").
-export async function openDb(name = 'tarefas') {
-  const request = indexedDB.open(name, 1);
+// onBlocked: outra aba aberta com a versão antiga segura a atualização do banco até ser fechada.
+export async function openDb(name = 'tarefas', { onBlocked } = {}) {
+  const request = indexedDB.open(name, DB_VERSION);
   request.onupgradeneeded = () => {
-    STORES.forEach((name) => request.result.createObjectStore(name, { keyPath: 'id' }));
+    STORES.forEach((store) => {
+      if (!request.result.objectStoreNames.contains(store)) request.result.createObjectStore(store, { keyPath: 'id' });
+    });
   };
+  request.onblocked = () => onBlocked?.();
   database = await promisify(request);
+  // Uma versão mais nova do app (em outra aba) quer atualizar o banco: esta aba solta e recarrega.
+  database.onversionchange = () => {
+    database.close();
+    location.reload();
+  };
 }
 
 const store = (name, mode = 'readonly') => database.transaction(name, mode).objectStore(name);

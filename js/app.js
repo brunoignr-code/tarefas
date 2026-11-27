@@ -26,7 +26,7 @@ import {
 const INBOX = 'inbox';
 // Atualize junto com CACHE em sw.js a cada publicação.
 const APP_NAME = 'Minha lista de afazeres';
-const APP_VERSION = 'v40 · 25/11/2026';
+const APP_VERSION = 'v41 · 27/11/2026';
 const WEEKDAYS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 const WEEKDAYS_FULL = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
 const FREQ_LABELS = {
@@ -48,7 +48,7 @@ function repeatChoice(repeat) {
 }
 const WEEKDAY_GROUPS = { '1,2,3,4,5': 'dias úteis', '0,6': 'fins de semana', '0,1,2,3,4,5,6': 'todos os dias' };
 
-const state = { quick: {}, lists: [], tasks: [], log: [], settings: { id: 'settings', mode: DEFAULT_MODE, accent: DEFAULT_ACCENT }, search: '', selecting: false, selected: new Set(), doneOpen: new Set() };
+const state = { quick: {}, lists: [], tasks: [], log: [], notes: [], settings: { id: 'settings', mode: DEFAULT_MODE, accent: DEFAULT_ACCENT }, search: '', selecting: false, selected: new Set(), doneOpen: new Set() };
 const $ = (selector, root = document) => root.querySelector(selector);
 const today = () => localDate();
 const newId = () => crypto.randomUUID();
@@ -153,6 +153,9 @@ const ICONS = {
   dn: '<path d="M12 5v14M6 13l6 6 6-6"/>',
   eye: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/>',
   organize: '<path d="M8 4v16M4.5 7.5L8 4l3.5 3.5M16 20V4M12.5 16.5L16 20l3.5-3.5"/>',
+  // v41: notas.
+  note: '<path d="M6 3.5h8.5L19 8v12.5H6z"/><path d="M14.5 3.5V8H19"/><path d="M9 12h7M9 15.5h7M9 8.5h3"/>',
+  pin: '<path d="M9.5 3.5h5l-.8 5.6 3.3 3.4v1.5h-10v-1.5l3.3-3.4z"/><path d="M12 14v6.5"/>',
   folderPlus: '<path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/><path d="M12 11v5M9.5 13.5h5"/>',
 };
 const ico = (name, cls = '') => `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`;
@@ -176,7 +179,7 @@ const syncEngine = createSync({
   onRemoteChange: () => {
     // Não apaga o que está sendo digitado na tela.
     const active = document.activeElement;
-    const typing = active?.tagName === 'INPUT' && active.closest('#view');
+    const typing = (active?.tagName === 'INPUT' || active?.tagName === 'TEXTAREA') && active.closest('#view');
     if (typing && active.value && active.id !== 'search-input') {
       renderNav();
       renderReminders();
@@ -187,6 +190,7 @@ const syncEngine = createSync({
     if (focusId) document.getElementById(focusId)?.focus();
   },
   onSynced: () => { refreshPushSchedule(); closeResolvedNotifications(); },
+  onConflict: (kind, local, merged) => keepNoteConflict(local, merged),
 });
 
 const savedLocally = () => { if (state.sync?.token) syncEngine.schedule(); };
@@ -1557,7 +1561,15 @@ function listsView() {
     </div>`;
   const inbox = findList(INBOX);
   const count = (n) => (n ? `<span>${n}</span>` : '');
-  const trashCount = state.tasks.filter((t) => t.deletedAt).length;
+  const trashCount = state.tasks.filter((t) => t.deletedAt).length + state.notes.filter((n) => n.deletedAt).length;
+  const noteCount = liveNotes().length;
+  const notesRow = `
+    <div class="leaf-card rows-card"><div class="lr">
+      <span class="em solid inbox" style="--c:var(--primary);width:36px;height:36px" aria-hidden="true">${ico('note')}</span>
+      <a class="nm" href="#notes"><span>Notas</span></a>
+      <span class="cnt">${noteCount || ''}</span>
+      <span class="ib lr-go" aria-hidden="true">${ico('right')}</span>
+    </div></div>`;
   const listCount = ungrouped.length + groups.reduce((n, [, lists]) => n + lists.length, 0) + (inbox ? 1 : 0);
   const kicker = `${listCount} ${listCount === 1 ? 'lista' : 'listas'}${groups.length ? ` · ${groups.length} ${groups.length === 1 ? 'grupo' : 'grupos'}` : ''}`;
   const tiles = `
@@ -1570,6 +1582,7 @@ function listsView() {
   const tools = `${heroSearch()}<button class="hero-pill" data-action="organize-lists" ${ungrouped.length + groups.length ? '' : 'disabled'}>Organizar</button>`;
   return `
     ${pageHero({ kicker, title: 'Listas', tools, extra: tiles })}
+    ${notesRow}
     <div class="leaf-card rows-card">${inbox ? row(inbox) : ''}${ungrouped.map(row).join('')}</div>
     ${groups.map(([name, lists]) => `<div class="grp"><span>${escapeHtml(name)}</span><button class="ib" data-action="group-menu" data-group="${escapeHtml(name)}" aria-label="Opções do grupo ${escapeHtml(name)}" title="Opções do grupo">${MORE_ICON}</button></div><div class="leaf-card rows-card">${lists.map(row).join('')}</div>`).join('')}
     ${ungrouped.length + groups.length ? '' : '<p class="empty-tip">Crie listas para separar assuntos (Casa, Trabalho, Mercado). Para juntar listas, dê o mesmo nome de grupo a elas.</p>'}
@@ -1663,6 +1676,16 @@ function doneView() {
 
 function trashView() {
   const tasks = state.tasks.filter((t) => t.deletedAt).sort((a, b) => b.deletedAt.localeCompare(a.deletedAt));
+  const notes = state.notes.filter((n) => n.deletedAt).sort((a, b) => b.deletedAt.localeCompare(a.deletedAt));
+  const noteCard = (note) => `
+    <article class="leaf-card trash-card">
+      <div class="task-title">${escapeHtml(noteTitle(note))}</div>
+      <span class="chips"><span>${ico('note')}nota excluída ${escapeHtml(formatDate(localDate(new Date(note.deletedAt))).toLowerCase())}</span></span>
+      <div class="actions">
+        <button class="pill-btn small" data-action="note-restore" data-id="${note.id}">${ico('undo')}Restaurar</button>
+        <button class="btn small text danger" data-action="note-purge" data-id="${note.id}">Excluir de vez</button>
+      </div>
+    </article>`;
   const card = (task) => `
     <article class="leaf-card trash-card">
       <div class="task-title">${escapeHtml(task.title)}</div>
@@ -1672,14 +1695,17 @@ function trashView() {
         <button class="btn small text danger" data-action="purge" data-id="${task.id}">Excluir de vez</button>
       </div>
     </article>`;
-  const extra = tasks.length ? `
+  const total = tasks.length + notes.length;
+  const sub = [tasks.length && `${tasks.length} ${tasks.length === 1 ? 'tarefa' : 'tarefas'}`, notes.length && `${notes.length} ${notes.length === 1 ? 'nota' : 'notas'}`].filter(Boolean).join(' · ');
+  const extra = total ? `
     <div class="hero-actions">
       <button class="hero-action on" data-action="restore-all">${ico('undo')}Restaurar tudo</button>
       <button class="hero-action" data-action="empty-trash">Esvaziar</button>
     </div>` : '';
   return `
-    ${pageHero({ back: ['#lists', 'Listas'], title: 'Lixeira', sub: tasks.length ? `${tasks.length} ${tasks.length === 1 ? 'tarefa' : 'tarefas'}` : '', extra })}
-    ${tasks.length ? tasks.map(card).join('') : '<p class="empty">A lixeira está vazia.</p>'}`;
+    ${pageHero({ back: ['#lists', 'Listas'], title: 'Lixeira', sub, extra })}
+    ${tasks.map(card).join('')}${notes.length && tasks.length ? '<h2 class="section-label">Notas</h2>' : ''}${notes.map(noteCard).join('')}
+    ${total ? '' : '<p class="empty">A lixeira está vazia.</p>'}`;
 }
 
 const foldText = (value) => (value || '').toLocaleLowerCase('pt-BR');
@@ -1715,9 +1741,262 @@ function searchSnippet(task, query) {
   return '';
 }
 
+/* ---------- Notas (v41): rascunhos de texto, sem data ---------- */
+
+const NOTE_MAX = 50000;
+const NOTE_TITLE_MAX = 200;
+const findNote = (id) => state.notes.find((n) => n.id === id);
+const liveNotes = () => state.notes.filter((n) => !n.deletedAt);
+const byNoteDate = (a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || '');
+const firstLineIndex = (lines) => lines.findIndex((line) => line.trim());
+const firstLine = (text) => {
+  const lines = String(text || '').split('\n');
+  const index = firstLineIndex(lines);
+  return index >= 0 ? lines[index].trim() : '';
+};
+/** Sem título, a primeira linha do texto faz o papel dele. */
+const noteTitle = (note) => (note.title || '').trim() || firstLine(note.text).slice(0, 90) || 'Nota sem título';
+function noteBody(note) {
+  const text = String(note.text || '');
+  if ((note.title || '').trim()) return text;
+  const lines = text.split('\n');
+  return lines.slice(firstLineIndex(lines) + 1).join('\n');
+}
+// Mantém as quebras de linha (listas de itens); linhas em branco seguidas viram uma só quebra.
+const notePreview = (note) => noteBody(note).replace(/[ \t]+/g, ' ').replace(/\s*\n\s*/g, '\n').trim().slice(0, 260);
+function noteWhen(iso) {
+  if (!iso) return '';
+  const date = new Date(iso);
+  const day = localDate(date);
+  const time = date.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  return day === today() || day === addDays(today(), -1) ? `${formatDate(day).toLowerCase()} às ${time}` : formatDate(day).toLowerCase();
+}
+const countText = (n) => `${n.toLocaleString('pt-BR')} ${n === 1 ? 'caractere' : 'caracteres'}`;
+
+async function saveNote(note) {
+  const index = state.notes.findIndex((n) => n.id === note.id);
+  const stamped = stamp(index >= 0 ? state.notes[index] : null, note, Date.now());
+  if (index >= 0) state.notes[index] = stamped; else state.notes.push(stamped);
+  await db.put('notes', stamped);
+  if (stamped._dirty) savedLocally();
+}
+
+// Digitação ainda não gravada (a gravação espera uma pausa de 0,7 s).
+let noteTimer = null;
+let notePending = null;
+
+function readNoteEditor() {
+  const box = $('#note-editor');
+  if (!box) return null;
+  return { id: box.dataset.id, title: $('#note-title').value.slice(0, NOTE_TITLE_MAX), text: $('#note-text').value.slice(0, NOTE_MAX) };
+}
+
+/** Grava o que está no editor. A parte que muda o estado roda na hora (antes de qualquer espera). */
+function flushNote() {
+  clearTimeout(noteTimer);
+  noteTimer = null;
+  const values = readNoteEditor();
+  if (!values || notePending !== values.id) return Promise.resolve();
+  notePending = null;
+  const current = findNote(values.id);
+  if (current && current.title === values.title && current.text === values.text) return Promise.resolve();
+  if (!current && !values.title.trim() && !values.text.trim()) return Promise.resolve();
+  const now = new Date().toISOString();
+  const base = current || { id: values.id, pinned: false, createdAt: now };
+  return saveNote({ ...base, title: values.title, text: values.text, updatedAt: now })
+    .then(() => noteFoot('Salvo'));
+}
+
+/** Ao sair do editor: grava, e uma nota que ficou vazia não fica guardada. */
+async function leaveNote(id) {
+  await flushNote();
+  const note = findNote(id);
+  if (note && !note.deletedAt && !note.title.trim() && !note.text.trim()) await forget('notes', id);
+}
+
+function noteFoot(status) {
+  const values = readNoteEditor();
+  const line = $('#note-status');
+  if (!values || !line) return;
+  if (status) line.textContent = status;
+  const n = values.text.length;
+  $('#note-count').textContent = n >= NOTE_MAX * 0.9 ? `${countText(n)} de ${NOTE_MAX.toLocaleString('pt-BR')}` : countText(n);
+}
+
+// Navegadores sem field-sizing: o campo cresce com o texto pelo JS.
+const GROWS_ALONE = !!window.CSS?.supports?.('field-sizing', 'content');
+function growNoteText() {
+  const area = $('#note-text');
+  if (!area || GROWS_ALONE) return;
+  area.style.height = 'auto';
+  area.style.height = `${area.scrollHeight}px`;
+}
+
+function notesView() {
+  const notes = liveNotes().sort(byNoteDate);
+  const pinned = notes.filter((n) => n.pinned);
+  const others = notes.filter((n) => !n.pinned);
+  const card = (note) => {
+    const preview = notePreview(note);
+    return `
+    <a class="leaf-card note-card" href="#note/${note.id}">
+      <span class="note-card-title">${note.pinned ? ico('pin', 'pin-mark') : ''}<span>${escapeHtml(noteTitle(note))}</span></span>
+      ${preview ? `<span class="note-card-text">${escapeHtml(preview)}</span>` : ''}
+      <span class="chips"><span>${escapeHtml(noteWhen(note.updatedAt))}</span></span>
+    </a>`;
+  };
+  const kicker = notes.length ? `${notes.length} ${notes.length === 1 ? 'nota' : 'notas'}` : '';
+  const tools = `${heroSearch()}<button class="hero-pill" data-action="new-note">${ico('plus')}Nova nota</button>`;
+  return `
+    ${pageHero({ back: ['#lists', 'Listas'], kicker, title: 'Notas', sub: 'Rascunhos e ideias, sem data nem lembrete', tools })}
+    ${pinned.length ? `<h2 class="section-label">Fixadas</h2>${pinned.map(card).join('')}` : ''}
+    ${pinned.length && others.length ? '<h2 class="section-label">Outras</h2>' : ''}
+    ${others.map(card).join('')}
+    ${notes.length ? '' : `<p class="empty-tip">Escreva rascunhos de ideias, textos e planos. Uma nota pode virar tarefa quando a ideia amadurecer.</p>
+      <button class="dashed-btn" data-action="new-note">${ico('plus')}Nova nota</button>`}`;
+}
+
+function noteView(id) {
+  const note = findNote(id);
+  const back = `<a class="hero-pill" href="#notes">${ico('left')}Notas</a>`;
+  const slim = (tools, title) => `
+    <header class="hero hero-page hero-slim"><h1 class="visually-hidden">${title}</h1>
+      <div class="hero-bar">${back}<div class="hero-tools">${tools}</div></div></header>`;
+  if (!note && state.newNoteId !== id) {
+    return `${slim('', 'Nota não encontrada')}<p class="empty">Esta nota não existe mais. Ela pode ter sido excluída em outro aparelho.</p>`;
+  }
+  if (note?.deletedAt) {
+    return `${slim('', 'Nota na Lixeira')}
+      <p class="empty">Esta nota está na Lixeira.</p>
+      <button class="dashed-btn" data-action="note-restore" data-id="${id}">${ico('undo')}Restaurar a nota</button>`;
+  }
+  const n = note || { id, title: '', text: '', pinned: false };
+  const tools = `
+    <button class="hero-btn ${n.pinned ? 'on' : ''}" data-action="note-pin" data-id="${id}" aria-pressed="${n.pinned ? 'true' : 'false'}" aria-label="Fixar no topo" title="${n.pinned ? 'Fixada no topo' : 'Fixar no topo'}">${ico('pin', n.pinned ? 'fill' : '')}</button>
+    <button class="hero-btn" data-action="note-menu" data-id="${id}" aria-label="Opções da nota" title="Opções da nota">${ico('more')}</button>`;
+  return `
+    ${slim(tools, 'Nota')}
+    <section class="leaf-card big note-editor" id="note-editor" data-id="${id}">
+      <input id="note-title" class="note-title" placeholder="Título" maxlength="${NOTE_TITLE_MAX}" value="${escapeHtml(n.title)}" autocomplete="off" enterkeyhint="next" aria-label="Título da nota">
+      <textarea id="note-text" class="note-text" placeholder="Escreva aqui…" maxlength="${NOTE_MAX}" aria-label="Texto da nota">${escapeHtml(n.text)}</textarea>
+      <div class="note-foot"><span id="note-status">${note ? `Editada ${escapeHtml(noteWhen(note.updatedAt))}` : 'Nota nova'}</span><span id="note-count">${countText(n.text.length)}</span></div>
+    </section>`;
+}
+
+function newNote() {
+  const id = newId();
+  state.newNoteId = id;
+  location.hash = `#note/${id}`;
+}
+
+async function toggleNotePin(id) {
+  await flushNote();
+  const note = findNote(id);
+  if (!note) return showToast('Escreva algo antes de fixar a nota.');
+  await saveNote({ ...note, pinned: !note.pinned });
+  render();
+  return showToast(note.pinned ? 'Nota solta do topo.' : 'Nota fixada no topo.');
+}
+
+async function noteToTask(id) {
+  await flushNote();
+  const note = findNote(id);
+  if (!note || !(note.title.trim() || note.text.trim())) return showToast('Escreva algo antes de criar a tarefa.');
+  const title = (note.title || '').trim() || firstLine(note.text);
+  const taskId = await addTask(title, { listId: defaultListId(), when: null }, null, { notes: noteBody(note).trim() });
+  if (!taskId) return showToast('Não deu para criar a tarefa.');
+  openTask(taskId, { isNew: true });
+  return showToast(`Tarefa criada em ${listName(defaultListId())}. A nota continua aqui.`);
+}
+
+async function copyNote(id) {
+  await flushNote();
+  const note = findNote(id);
+  if (!note) return;
+  const text = [(note.title || '').trim(), note.text].filter(Boolean).join('\n\n');
+  try {
+    await navigator.clipboard.writeText(text);
+    showToast('Texto copiado.');
+  } catch {
+    showToast('Não deu para copiar neste navegador.');
+  }
+}
+
+async function trashNote(id) {
+  await flushNote();
+  const note = findNote(id);
+  if (!note) {
+    location.hash = '#notes';
+    return;
+  }
+  await saveNote({ ...note, deletedAt: new Date().toISOString() });
+  if (currentRoute().name === 'note') location.hash = '#notes'; else render();
+  showToast('Nota na Lixeira.', async () => {
+    const current = findNote(id);
+    if (current) await saveNote({ ...current, deletedAt: null });
+    render();
+  });
+}
+
+async function restoreNote(id) {
+  const note = findNote(id);
+  if (note) await saveNote({ ...note, deletedAt: null });
+  render();
+  showToast('Nota restaurada.');
+}
+
+function openNoteMenu(id) {
+  const close = () => $('#dialog').close();
+  flushNote();
+  const note = findNote(id);
+  openSheet(note ? noteTitle(note) : 'Nota nova', [
+    [note?.pinned ? 'Soltar do topo' : 'Fixar no topo', () => { close(); toggleNotePin(id); }, { icon: 'pin' }],
+    ['Criar tarefa com esta nota', () => { close(); noteToTask(id); }, { icon: 'next', hint: listName(defaultListId()) }],
+    ['Copiar o texto', () => { close(); copyNote(id); }, { icon: 'copy' }],
+    ['', null, { sep: true }],
+    ['Mandar para a Lixeira', () => { close(); trashNote(id); }, { icon: 'trash', danger: true }],
+  ], note ? escapeHtml(`Criada ${noteWhen(note.createdAt)}`) : '');
+}
+
+/** v41: a versão desta nota perdeu para outro aparelho; nada se perde, vira uma nota a mais. */
+async function keepNoteConflict(local, merged) {
+  // Com a nota aberta aqui, o texto da tela continua; quem vira cópia é a versão do outro aparelho.
+  const open = readNoteEditor()?.id === local.id;
+  const source = open ? merged : local;
+  const now = new Date().toISOString();
+  await saveNote({
+    id: newId(),
+    title: `${noteTitle(source)} (${open ? 'versão de outro aparelho' : 'versão deste aparelho'})`.slice(0, NOTE_TITLE_MAX),
+    text: source.text || '', pinned: false, createdAt: now, updatedAt: now,
+  });
+  showToast('Esta nota foi mudada em dois aparelhos ao mesmo tempo. As duas versões ficaram em Notas.');
+}
+
+/** Busca: notas com o termo no título ou no texto. */
+function noteSearchHtml(query) {
+  const notes = liveNotes().filter((n) => foldText(n.title).includes(query) || foldText(n.text).includes(query)).sort(byNoteDate);
+  if (!notes.length) return '';
+  const around = (text) => {
+    const at = foldText(text).indexOf(query);
+    if (at < 0) return '';
+    const start = Math.max(0, at - 30);
+    const end = Math.min(text.length, at + query.length + 50);
+    return `${start > 0 ? '…' : ''}${markText(text.slice(start, end).replace(/\s+/g, ' '), query)}${end < text.length ? '…' : ''}`;
+  };
+  const card = (note) => {
+    const snippet = foldText(note.text).includes(query) ? around(note.text) : escapeHtml(notePreview(note).slice(0, 120));
+    return `
+    <a class="leaf-card note-card" href="#note/${note.id}">
+      <span class="note-card-title">${note.pinned ? ico('pin', 'pin-mark') : ''}<span>${markText(noteTitle(note), query)}</span></span>
+      ${snippet ? `<span class="note-card-text">${snippet}</span>` : ''}
+    </a>`;
+  };
+  return `<h2 class="section-label search-meta">${notes.length} ${notes.length === 1 ? 'nota encontrada' : 'notas encontradas'}</h2>${notes.map(card).join('')}`;
+}
+
 function searchResults() {
   const query = foldText(state.search.trim());
-  if (!query) return '<p class="help" style="text-align:center;margin-top:18px">Busca no título, nas notas, nas etapas, nas tags e no nome da lista.</p>';
+  if (!query) return '<p class="help" style="text-align:center;margin-top:18px">Busca nas tarefas (título, anotações, etapas, tags e lista) e nas Notas.</p>';
   const matches = (task) => [task.title, task.notes, listName(task.listId), ...(task.steps || []).map((s) => s.title), ...(task.tags || [])]
     .some((text) => foldText(text).includes(query));
   const withDone = !!state.settings.searchDone;
@@ -1725,7 +2004,8 @@ function searchResults() {
     .sort((a, b) => Number(a.status !== 'open') - Number(b.status !== 'open') || byOrder(a, b));
   const label = `${tasks.length} ${withDone ? '' : (tasks.length === 1 ? 'aberta ' : 'abertas ')}${tasks.length === 1 ? 'encontrada' : 'encontradas'}`;
   return `<h2 class="section-label search-meta">${tasks.length ? label : `Nenhuma tarefa ${withDone ? '' : 'aberta '}encontrada`}</h2>
-    ${tasks.length ? taskListHtml(tasks, { showList: true, mark: query, snippet: (task) => searchSnippet(task, query) }) : ''}`;
+    ${tasks.length ? taskListHtml(tasks, { showList: true, mark: query, snippet: (task) => searchSnippet(task, query) }) : ''}
+    ${noteSearchHtml(query)}`;
 }
 
 function searchView() {
@@ -1734,7 +2014,7 @@ function searchView() {
       <h1 class="visually-hidden">Busca</h1>
       <div class="hero-bar">
         <button class="hero-btn" data-action="go-back" aria-label="Voltar" title="Voltar">${ico('left')}</button>
-        <label class="search-box">${ico('search')}<input id="search-input" type="search" placeholder="Buscar tarefas" aria-label="Buscar tarefas" value="${escapeHtml(state.search)}" autocomplete="off" enterkeyhint="search">
+        <label class="search-box">${ico('search')}<input id="search-input" type="search" placeholder="Buscar tarefas e notas" aria-label="Buscar tarefas e notas" value="${escapeHtml(state.search)}" autocomplete="off" enterkeyhint="search">
           ${state.search ? `<button type="button" class="ib" data-action="search-clear" aria-label="Limpar a busca">${ico('x')}</button>` : ''}</label>
       </div>
       <label class="hero-switch"><span class="grow">Incluir concluídas</span><input type="checkbox" class="sw" role="switch" id="search-done" ${state.settings.searchDone ? 'checked' : ''}></label>
@@ -1746,7 +2026,8 @@ function syncStatusText() {
   const { state: current, message, at } = syncEngine.status;
   if (current === 'running') return 'Sincronizando...';
   if (current === 'error' || current === 'offline') return message;
-  if (current === 'ok' && at) return `Sincronizado às ${at.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}.`;
+  const notesOff = syncEngine.status.notesOff ? ' As notas ainda ficam só neste aparelho: falta atualizar o servidor.' : '';
+  if (current === 'ok' && at) return `Sincronizado às ${at.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}.${notesOff}`;
   return 'Conectado.';
 }
 
@@ -2533,7 +2814,7 @@ function currentRoute() {
 
 function renderNav() {
   const route = currentRoute();
-  const isLists = ['lists', 'list', 'done', 'trash', 'important', 'tag', 'tags', 'organize'].includes(route.name);
+  const isLists = ['lists', 'list', 'done', 'trash', 'important', 'tag', 'tags', 'organize', 'notes', 'note'].includes(route.name);
   const dueCount = todayTasks(state.tasks, today()).length;
   const item = (href, label, active, { icon = '', emoji = '', dot = '', count = 0, badge = false, extra = '' } = {}) => {
     let lead = `<span class="nav-dot" style="--dot:${escapeHtml(dot || 'var(--muted)')}"></span>`;
@@ -2554,6 +2835,7 @@ function renderNav() {
     ${item('#today', 'Hoje', route.name === 'today', { icon: 'sun', count: dueCount, badge: true })}
     ${item('#upcoming', 'Próximos', route.name === 'upcoming', { icon: 'calendar' })}
     ${item('#important', 'Importantes', route.name === 'important', { icon: 'star', count: openTasks().filter((t) => t.important).length, extra: 'nav-only-desktop' })}
+    ${item('#notes', 'Notas', route.name === 'notes' || route.name === 'note', { icon: 'note', extra: 'nav-only-desktop' })}
     ${inbox ? desktopList(inbox) : ''}
     ${ungrouped.map(desktopList).join('')}
     ${groups.map(([name, lists]) => `<span class="nav-group">${escapeHtml(name)}</span>${lists.map(desktopList).join('')}`).join('')}
@@ -2576,13 +2858,22 @@ function render() {
     tag: () => tagView(route.id),
     tags: tagsView,
     organize: organizeView,
+    notes: notesView,
+    note: () => noteView(route.id),
   };
   renderNav();
-  $('#view').innerHTML = (views[route.name] || todayView)();
+  // Nota aberta e sendo digitada: a tela fica (redesenhar tiraria o teclado e o cursor).
+  const editor = $('#note-editor');
+  const writing = route.name === 'note' && editor?.dataset.id === route.id && editor.contains(document.activeElement);
+  if (!writing) {
+    flushNote();
+    $('#view').innerHTML = (views[route.name] || todayView)();
+    if (route.name === 'note') growNoteText();
+  }
   mountGoogle();
   document.body.classList.toggle('has-dock', !!$('#dock'));
   // Telas de edição (Config. por dentro e Organizar) escondem a barra e usam o voltar.
-  document.body.classList.toggle('no-bar', (route.name === 'settings' && !!route.id) || route.name === 'organize');
+  document.body.classList.toggle('no-bar', (route.name === 'settings' && !!route.id) || route.name === 'organize' || route.name === 'note');
   renderReminders();
   renderSelectionBar();
   if (anotarOpen) keepAnotarOpen();
@@ -4084,6 +4375,7 @@ async function exportData() {
     lists: state.lists,
     tasks: state.tasks,
     log: state.log,
+    notes: state.notes,
     settings: state.settings,
   };
   const url = URL.createObjectURL(new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' }));
@@ -4122,7 +4414,8 @@ async function importPayload(data, source) {
   const settings = { ...state.settings, ...(data.settings || {}), id: 'settings' };
   const meta = [settings];
   if (state.push) meta.push({ ...state.push, hash: null });
-  await db.replaceAll({ lists: data.lists, tasks: data.tasks, log: data.log, meta });
+  // Backup de antes da v41 não tem notas: as daqui ficam.
+  await db.replaceAll({ lists: data.lists, tasks: data.tasks, log: data.log, notes: Array.isArray(data.notes) ? data.notes : state.notes, meta });
   await load();
   render();
   showToast('Dados importados.');
@@ -4149,12 +4442,13 @@ async function mergeBackup(data, source) {
   const lists = missing('lists').filter((list) => list.id !== INBOX);
   const tasks = missing('tasks');
   const log = missing('log');
+  const notes = Array.isArray(data.notes) ? missing('notes') : [];
   const kept = data.tasks.length - tasks.length;
-  if (!lists.length && !tasks.length && !log.length) {
+  if (!lists.length && !tasks.length && !log.length && !notes.length) {
     showToast(`Nada a restaurar: as ${data.tasks.length} tarefas ${source} já estão aqui.`);
     return;
   }
-  const parts = [`${tasks.length} tarefa(s)`, lists.length && `${lists.length} lista(s)`, log.length && `${log.length} registro(s) de repetição`].filter(Boolean).join(', ');
+  const parts = [`${tasks.length} tarefa(s)`, lists.length && `${lists.length} lista(s)`, notes.length && `${notes.length} nota(s)`, log.length && `${log.length} registro(s) de repetição`].filter(Boolean).join(', ');
   if (!confirm(`Restaurar ${source}: voltam ${parts} que não existem mais aqui. As ${kept} tarefa(s) que já existem ficam como estão. Nada é apagado.`)) return;
 
   const now = Date.now();
@@ -4167,8 +4461,9 @@ async function mergeBackup(data, source) {
     lists: lists.map((list) => ({ ...strip(list), id: listIds[list.id] })),
     tasks: tasks.map((task) => ({ ...strip(task), id: taskIds[task.id], listId: listOf(task.listId) })),
     log: log.map((entry) => ({ ...strip(entry), id: newId(), taskId: taskIds[entry.taskId] || entry.taskId })),
+    notes: notes.map((note) => ({ ...strip(note), id: newId() })),
   };
-  for (const kind of ['lists', 'tasks', 'log']) {
+  for (const kind of ['lists', 'tasks', 'log', 'notes']) {
     for (const record of records[kind]) {
       const stamped = stampAll(record, now);
       state[kind].push(stamped);
@@ -4201,7 +4496,8 @@ async function registerAccount() {
   state.tasks = state.tasks.map((item) => stampAll(item, now));
   state.lists = state.lists.map((item) => stampAll(item, now));
   state.log = state.log.map((item) => stampAll(item, now));
-  await Promise.all(['tasks', 'lists', 'log'].flatMap((kind) => state[kind].map((item) => db.put(kind, item))));
+  state.notes = state.notes.map((item) => stampAll(item, now));
+  await Promise.all(['tasks', 'lists', 'log', 'notes'].flatMap((kind) => state[kind].map((item) => db.put(kind, item))));
   state.sync = { ...session, since: 0, tombstones: [] };
   await db.put('meta', { ...state.sync, id: 'sync' });
   render();
@@ -4232,10 +4528,11 @@ async function connectWith(getSession) {
   } catch (error) {
     return showToast(error.message);
   }
-  const previous = { lists: state.lists, tasks: state.tasks, log: state.log };
+  const previous = { lists: state.lists, tasks: state.tasks, log: state.log, notes: state.notes };
   state.lists = [];
   state.tasks = [];
   state.log = [];
+  state.notes = [];
   state.sync = { ...session, since: 0, tombstones: [] };
   await syncEngine.run();
   if (syncEngine.status.state !== 'ok') {
@@ -4244,12 +4541,13 @@ async function connectWith(getSession) {
     state.lists = previous.lists;
     state.tasks = previous.tasks;
     state.log = previous.log;
+    state.notes = previous.notes;
     state.sync = null;
-    await db.replaceAll({ lists: state.lists, tasks: state.tasks, log: state.log, meta: [state.settings] });
+    await db.replaceAll({ lists: state.lists, tasks: state.tasks, log: state.log, notes: state.notes, meta: [state.settings] });
     render();
     return showToast(syncEngine.status.message || 'Não foi possível conectar.');
   }
-  for (const kind of ['tasks', 'lists', 'log']) {
+  for (const kind of ['tasks', 'lists', 'log', 'notes']) {
     const ids = new Set(state[kind].map((item) => item.id));
     await Promise.all(previous[kind].filter((item) => !ids.has(item.id)).map((item) => db.remove(kind, item.id)));
   }
@@ -4442,15 +4740,20 @@ const clickActions = {
   },
   'restore-all': async () => {
     const trashed = state.tasks.filter((t) => t.deletedAt);
+    const notes = state.notes.filter((n) => n.deletedAt);
     for (const task of trashed) await restoreTask(task.id); // eslint-disable-line no-await-in-loop
+    for (const note of notes) await saveNote({ ...note, deletedAt: null }); // eslint-disable-line no-await-in-loop
     render();
-    showToast(`${trashed.length} tarefa(s) restaurada(s).`);
+    showToast([trashed.length && `${trashed.length} tarefa(s)`, notes.length && `${notes.length} nota(s)`].filter(Boolean).join(' e ') + ' de volta.');
   },
   'empty-trash': async () => {
     const trashed = state.tasks.filter((t) => t.deletedAt);
-    if (!trashed.length) return showToast('A lixeira já está vazia.');
-    if (!confirm(`Excluir de vez ${trashed.length} tarefa(s) da lixeira? Isso não pode ser desfeito, e vale para todos os aparelhos.`)) return undefined;
+    const notes = state.notes.filter((n) => n.deletedAt);
+    if (!trashed.length && !notes.length) return showToast('A lixeira já está vazia.');
+    const what = [trashed.length && `${trashed.length} tarefa(s)`, notes.length && `${notes.length} nota(s)`].filter(Boolean).join(' e ');
+    if (!confirm(`Excluir de vez ${what} da lixeira? Isso não pode ser desfeito, e vale para todos os aparelhos.`)) return undefined;
     for (const task of trashed) await forget('tasks', task.id); // eslint-disable-line no-await-in-loop
+    for (const note of notes) await forget('notes', note.id); // eslint-disable-line no-await-in-loop
     render();
     return showToast('Lixeira esvaziada.');
   },
@@ -4597,6 +4900,16 @@ const clickActions = {
     render();
   },
   'new-list': () => openListDialog(null),
+  'new-note': () => newNote(),
+  'note-pin': (el) => toggleNotePin(el.dataset.id),
+  'note-menu': (el) => openNoteMenu(el.dataset.id),
+  'note-restore': (el) => restoreNote(el.dataset.id),
+  'note-purge': async (el) => {
+    const note = findNote(el.dataset.id);
+    if (!note || !confirm(`Excluir a nota "${noteTitle(note)}" de vez? Isso não pode ser desfeito.`)) return;
+    await forget('notes', note.id);
+    render();
+  },
   'edit-list': (el) => openListDialog(el.dataset.id),
   'delete-list': (el) => openDeleteList(el.dataset.id),
   'enable-notifications': async () => {
@@ -4836,6 +5149,12 @@ document.addEventListener('input', (event) => {
     } else {
       $('#search-results').innerHTML = searchResults();
     }
+  } else if (target.id === 'note-title' || target.id === 'note-text') {
+    notePending = $('#note-editor').dataset.id;
+    clearTimeout(noteTimer);
+    noteTimer = setTimeout(flushNote, 700);
+    noteFoot('Salvando…');
+    if (target.id === 'note-text') growNoteText();
   } else if (target.id === 'quick-input') {
     // No note, apagar o texto desfaz os botões de um toque; na folha eles ficam até fechar.
     if (!target.value.trim() && !anotarOpen) state.quick = {};
@@ -5149,6 +5468,8 @@ document.addEventListener('pointerdown', (event) => {
 
 window.addEventListener('hashchange', (event) => {
   state.prevHash = new URL(event.oldURL).hash || '#today';
+  const leaving = state.prevHash.match(/^#note\/(.+)$/);
+  if (leaving) leaveNote(leaving[1]);
   state.quick = {};
   state.dayScrolled = null;
   state.nextIndex = 0;
@@ -5160,6 +5481,15 @@ window.addEventListener('hashchange', (event) => {
     state.selected.clear();
   }
   handleRoute();
+  const route = currentRoute();
+  if (route.name === 'note' && route.id === state.newNoteId) $('#note-title')?.focus();
+});
+// Nota: Enter no título vai para o texto.
+document.addEventListener('keydown', (event) => {
+  if (event.target.id === 'note-title' && event.key === 'Enter' && !event.isComposing) {
+    event.preventDefault();
+    $('#note-text')?.focus();
+  }
 });
 matchMedia('(max-width: 799px)').addEventListener('change', renderNav);
 darkScheme.addEventListener('change', () => {
@@ -5179,10 +5509,10 @@ document.addEventListener('visibilitychange', () => {
   } else {
     // v26: ao sair da tela (bloquear o celular, trocar de app), envia já o que mudou e a agenda de
     // avisos, sem esperar o intervalo da sincronização: em segundo plano o Android congela a página.
-    syncEngine.run();
+    flushNote().finally(() => syncEngine.run());
   }
 });
-window.addEventListener('pagehide', () => syncEngine.run());
+window.addEventListener('pagehide', () => { flushNote(); syncEngine.run(); });
 window.addEventListener('online', () => syncEngine.run());
 
 // Ações de notificação abertas com o app fechado chegam pelo endereço.
@@ -5215,9 +5545,10 @@ if ('serviceWorker' in navigator) {
 /* ---------- Início ---------- */
 
 async function load() {
-  const [lists, tasks, log, meta] = await Promise.all(
-    ['lists', 'tasks', 'log', 'meta'].map((name) => db.getAll(name)),
+  const [lists, tasks, log, meta, notes] = await Promise.all(
+    ['lists', 'tasks', 'log', 'meta', 'notes'].map((name) => db.getAll(name)),
   );
+  state.notes = notes;
   state.lists = lists;
   state.tasks = tasks;
   state.log = log;
@@ -5291,7 +5622,9 @@ function mountDemoBar() {
 }
 
 async function start() {
-  await db.openDb(DEMO ? DEMO_DB : 'tarefas');
+  await db.openDb(DEMO ? DEMO_DB : 'tarefas', {
+    onBlocked: () => { $('#view').innerHTML = '<p class="empty">Atualizando os dados deste aparelho… Feche as outras abas ou janelas do app para terminar.</p>'; },
+  });
   if (DEMO) {
     await seedDemo();
     mountDemoBar();

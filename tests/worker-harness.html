@@ -202,7 +202,8 @@ check('sessões: este aparelho continua', (await call('/push/state', {}, token))
 sqlite.run(`CREATE TABLE IF NOT EXISTS items (kind TEXT, id TEXT, data TEXT, deleted INTEGER DEFAULT 0, seq INTEGER, PRIMARY KEY (kind, id));
   INSERT INTO items VALUES ('tasks', 'g1', '{"title":"Tarefa descartável","status":"open","_t":{"title":1}}', 0, 1);
   INSERT INTO items VALUES ('lists', 'inbox', '{"name":"Entrada"}', 0, 2);
-  INSERT INTO items VALUES ('tasks', 'g2', '{"title":"Apagada"}', 1, 3);`);
+  INSERT INTO items VALUES ('tasks', 'g2', '{"title":"Apagada"}', 1, 3);
+  INSERT INTO items VALUES ('notes', 'n1', '{"title":"Rascunho","text":"Ideia solta","_t":{"title":1}}', 0, 4);`);
 env.GOOGLE_CLIENT_ID = 'teste.apps.googleusercontent.com';
 env.GOOGLE_CLIENT_SECRET = 'segredo-de-teste';
 const pair = await crypto.subtle.generateKey({ name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' }, true, ['sign', 'verify']);
@@ -278,6 +279,7 @@ check('Drive: conectar troca o código e já faz o primeiro backup', connect.sta
 const backups = [...driveFiles.values()].filter((f) => f.name.startsWith('afazeres-backup-'));
 const saved = backups[0] && JSON.parse(backups[0].content);
 check('Drive: backup tem o formato do Exportar, sem apagadas e sem marcas internas', saved?.app === 'tarefas' && saved.tasks.length === 1 && saved.tasks[0].id === 'g1' && !('_t' in saved.tasks[0]) && saved.lists.length === 1);
+check('v41: o backup do Drive leva as notas', saved?.notes?.length === 1 && saved.notes[0].text === 'Ideia solta' && !('_t' in saved.notes[0]));
 check('Drive: pasta própria criada uma vez', [...driveFiles.values()].filter((f) => f.folder).length === 1);
 await call('/drive/backup', {}, token);
 check('Drive: segundo backup no mesmo dia substitui o arquivo', [...driveFiles.values()].filter((f) => f.name.startsWith('afazeres-backup-')).length === 1);
@@ -312,6 +314,23 @@ check('Drive: desconectar apaga a autorização', (await call('/google/status', 
 await call('/google/unlink', {}, token);
 check('Google: desligar impede entrar com Google', (await call('/google/login', { credential: await idToken({}) })).status === 401);
 window.fetch = prevFetch;
+
+// ---------- v41: notas sincronizam como as tarefas ----------
+{
+  sqlite.run('CREATE TABLE IF NOT EXISTS counter (seq INTEGER); INSERT INTO counter SELECT 10 WHERE NOT EXISTS (SELECT 1 FROM counter);');
+  const text = 'Uma linha de rascunho com acentuação.\n'.repeat(1200);
+  const note = { title: 'Rascunho longo', text, pinned: false, updatedAt: '2026-11-27T10:00:00.000Z', _t: { title: 5, text: 5, pinned: 5, updatedAt: 5 } };
+  const s1 = await call('/sync', { since: 0, records: [{ kind: 'notes', id: 'n41', data: note }], deletes: [] }, token);
+  check('v41: o servidor aceita uma nota longa e devolve na sincronização', s1.status === 200 && s1.body.records.some((r) => r.kind === 'notes' && r.id === 'n41' && r.data.text === text), String(s1.status));
+  const older = { title: 'Versão velha', _t: { title: 3 } };
+  const s2 = await call('/sync', { since: s1.body.since, records: [{ kind: 'notes', id: 'n41', data: older }], deletes: [] }, token);
+  check('v41: na nota, a edição mais nova de cada campo vence', s2.body.records.find((r) => r.id === 'n41')?.data.title === 'Rascunho longo');
+  check('v41: tipo que o servidor não conhece continua recusado', (await call('/sync', { since: 0, records: [{ kind: 'outra', id: 'x', data: {} }], deletes: [] }, token)).status === 400);
+  const big = { text: 'x'.repeat(70 * 1024), _t: { text: 6 } };
+  check('v41: nota grande demais é recusada', (await call('/sync', { since: 0, records: [{ kind: 'notes', id: 'n42', data: big }], deletes: [] }, token)).status === 413);
+  const s3 = await call('/sync', { since: s2.body.since, records: [], deletes: [{ kind: 'notes', id: 'n41' }] }, token);
+  check('v41: nota excluída de vez chega como exclusão aos outros aparelhos', s3.body.records.some((r) => r.kind === 'notes' && r.id === 'n41' && r.deleted));
+}
 
 // ---------- v30: alarmes do app Android ----------
 {

@@ -5,7 +5,7 @@ import { addDays, applyEdit, completeTask, localDate, localDateTime } from './ru
 export const DEMO = new URLSearchParams(location.search).get('demo') === '1';
 export const DEMO_DB = 'tarefas-demo';
 // Os dados de exemplo são remontados quando a demonstração abre num dia diferente (datas sempre atuais).
-export const DEMO_SEED_VERSION = 1;
+export const DEMO_SEED_VERSION = 2; // v41: com notas de exemplo
 
 /**
  * Chave do localStorage: na demonstração ganha o prefixo "demo:", para nunca ler nem mudar
@@ -158,5 +158,21 @@ export function demoData(nowDate = new Date()) {
 
   const settings = { id: 'settings', mode: 'auto', accent: 'folha' };
   const meta = [settings, { id: 'demo', seededOn: T, version: DEMO_SEED_VERSION }];
-  return { lists, tasks, log, meta };
+  // v41: notas de exemplo (rascunhos).
+  const stampNote = (minutesAgo) => new Date(nowDate.getTime() - minutesAgo * 60000).toISOString();
+  const notes = [
+    {
+      id: 'demo-nota-1', title: 'Ideias para a festa de fim de ano', pinned: true, createdAt: stampNote(60 * 50), updatedAt: stampNote(35),
+      text: 'Lugar: casa da praia ou salão do prédio?\n\n- Amigo secreto com limite de valor\n- Cada um leva um prato\n- Playlist colaborativa\n\nVer a data com todo mundo até sexta.',
+    },
+    {
+      id: 'demo-nota-2', title: '', pinned: false, createdAt: stampNote(60 * 26), updatedAt: stampNote(60 * 26),
+      text: 'Rascunho do e-mail para o síndico\n\nBoa tarde! Gostaria de sugerir a troca das lâmpadas da garagem por modelos de LED, que gastam menos e duram mais. Posso ajudar com os orçamentos.',
+    },
+    {
+      id: 'demo-nota-3', title: 'Livros para ler', pinned: false, createdAt: stampNote(60 * 24 * 6), updatedAt: stampNote(60 * 24 * 4),
+      text: 'Algo de ficção científica\nUm livro de receitas simples\nO próximo do clube de leitura',
+    },
+  ];
+  return { lists, tasks, log, meta, notes };
 }
