@@ -26,7 +26,7 @@ import {
 const INBOX = 'inbox';
 // Atualize junto com CACHE em sw.js a cada publicação.
 const APP_NAME = 'Minha lista de afazeres';
-const APP_VERSION = 'v41 · 27/11/2026';
+const APP_VERSION = 'v42 · 06/12/2026';
 const WEEKDAYS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 const WEEKDAYS_FULL = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
 const FREQ_LABELS = {
@@ -1521,7 +1521,8 @@ function listView(id) {
   const sortName = LIST_SORTS.find(([key]) => key === mode)[1];
   const sortNote = mode === 'manual' ? '' : `<div class="sort-note"><button class="chip" data-action="list-sort-sheet" data-id="${id}">${ico('sort')}Por ${escapeHtml(sortName.toLowerCase())}${ico('down')}</button><button class="link" data-action="set-list-sort" data-id="${id}" data-sort="manual" style="margin-left:auto">Voltar à minha ordem</button></div>`;
   const doneOpen = state.doneOpen.has(id);
-  const sub = [`${tasks.length} ${tasks.length === 1 ? 'aberta' : 'abertas'}`, list.group ? `grupo ${list.group}` : '', sortName.toLowerCase()].filter(Boolean).join(' · ');
+  const progress = list.project ? projectProgress(list) : null;
+  const sub = [`${tasks.length} ${tasks.length === 1 ? 'aberta' : 'abertas'}`, progress?.total ? `projeto: ${progress.done} de ${progress.total}` : '', list.group ? `grupo ${list.group}` : '', sortName.toLowerCase()].filter(Boolean).join(' · ');
   const tools = `
     <button class="hero-btn" data-action="list-sort-sheet" data-id="${id}" aria-label="Ordenar" title="Ordenar">${ico('sort')}</button>
     ${heroSelect(tasks)}
@@ -1550,9 +1551,47 @@ function groupedLists() {
 
 const openCount = (id) => state.tasks.filter((t) => t.listId === id && t.status === 'open' && !t.deletedAt).length;
 
+/** v42: progresso de uma lista marcada como projeto. Tarefas que se repetem não contam (nunca acabam). */
+function projectProgress(list) {
+  const inList = state.tasks.filter((t) => t.listId === list.id && !t.deletedAt);
+  const counted = inList.filter((t) => !t.repeat);
+  const done = counted.filter((t) => t.status !== 'open').length;
+  const total = counted.length;
+  const open = total - done;
+  const pct = total ? Math.round((done / total) * 100) : 0;
+  const parts = [total ? `${pct}%` : 'Nenhuma tarefa ainda'];
+  let late = false;
+  if (total && !open) parts[0] = 'Concluído';
+  else if (list.due) {
+    if (list.due < today() && open) {
+      late = true;
+      parts.push(`prazo era ${list.due === addDays(today(), -1) ? 'ontem' : formatDate(list.due).replace(/^\S+, /, '')}, ${open} ${open === 1 ? 'aberta' : 'abertas'}`);
+    } else {
+      parts.push(list.due === today() ? 'prazo hoje' : `até ${formatDate(list.due).replace(/^\S+, /, '').toLowerCase()}`);
+    }
+  }
+  const repeating = inList.length - counted.length;
+  if (repeating) parts.push(`${repeating} que se ${repeating === 1 ? 'repete não conta' : 'repetem não contam'}`);
+  return { done, total, pct, late, note: parts.join(' · ') };
+}
+
 function listsView() {
   const { ungrouped, groups } = groupedLists();
-  const row = (list) => `
+  const row = (list) => {
+    if (!list.project) return plainRow(list);
+    const p = projectProgress(list);
+    return `
+    <div class="lr project-row">
+      ${listSquare(list)}
+      <a class="nm" href="#list/${list.id}">
+        <span class="pj-top"><span class="pj-name">${escapeHtml(list.name)}</span>${p.total ? `<span class="cnt">${p.done} de ${p.total}</span>` : ''}</span>
+        <span class="pj-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${p.pct}" aria-label="Progresso de ${escapeHtml(list.name)}"><span style="width:${p.pct}%"></span></span>
+        <span class="pj-note${p.late ? ' late' : ''}">${escapeHtml(p.note)}</span>
+      </a>
+      <button class="ib" data-action="list-menu" data-id="${list.id}" aria-label="Opções da lista ${escapeHtml(list.name)}" title="Opções da lista">${MORE_ICON}</button>
+    </div>`;
+  };
+  const plainRow = (list) => `
     <div class="lr">
       ${listSquare(list)}
       <a class="nm" href="#list/${list.id}"><span>${escapeHtml(list.name)}</span></a>
@@ -4218,7 +4257,13 @@ async function submitTask(form) {
 
 /* ---------- Janela da lista ---------- */
 
-const EMOJI_SUGGESTIONS = ['🏠', '💼', '🛒', '💰', '❤️', '📚', '🎯', '✈️', '🔧', '🐾', '🎉', '🧘'];
+// v42: mais opções (emoji é texto: não pesa nada, vem da fonte do próprio aparelho).
+const EMOJI_SUGGESTIONS = [
+  '🏠', '💼', '🛒', '💰', '❤️', '📚', '🎯', '✈️', '🔧', '🐾', '🎉', '🧘',
+  '🔁', '⏰', '📅', '🗓️', '💊', '🩺', '🏃', '🍎', '🍽️', '🧹', '🧺', '🌱',
+  '🚗', '🎓', '💻', '📞', '✉️', '📝', '💡', '🎁', '👶', '👨‍👩‍👧', '🎵', '🎮',
+  '📦', '🏗️', '🧳', '⭐',
+];
 
 function openListDialog(id, { moveIds = null, group = '' } = {}) {
   const list = findList(id);
@@ -4259,6 +4304,8 @@ function openListDialog(id, { moveIds = null, group = '' } = {}) {
         </div>
         <input id="l-group" name="group" maxlength="40" value="${escapeHtml(currentGroup)}" autocomplete="off" placeholder="Nome do grupo novo" aria-label="Nome do grupo" hidden>
       </div>
+      <label class="sr"><span class="grow">É um projeto<small>Mostra em Listas quanto já foi feito ("12 de 30")</small></span><input type="checkbox" class="sw" role="switch" id="l-project" name="project" ${list?.project ? 'checked' : ''}></label>
+      <div class="field" id="l-due-field" ${list?.project ? '' : 'hidden'}><label for="l-due">Prazo do projeto (opcional)</label><input id="l-due" type="date" name="due" value="${escapeHtml(list?.due || '')}"></div>
       <div class="form-foot">
         ${list ? `<button type="button" class="btn text danger" data-action="delete-list" data-id="${id}">${ico('trash')}Excluir lista</button>` : '<span></span>'}
         <button class="btn primary" style="min-width:130px">${list ? 'Salvar' : 'Criar lista'}</button>
@@ -4301,8 +4348,10 @@ async function submitList(form) {
   }
   const prev = findList(id);
   const order = prev ? prev.order : Math.max(0, ...state.lists.map((l) => (Number.isFinite(l.order) ? l.order : 0))) + 1;
+  const project = data.get('project') === 'on';
   await saveList({
     ...(prev || {}), id, name, group: data.get('group').trim(), emoji: data.get('emoji').trim(), color: data.get('color') || '', order,
+    project, due: project ? (data.get('due') || '') : '',
   });
   const moveIds = form.dataset.move ? form.dataset.move.split(',') : null;
   $('#dialog').close();
@@ -5211,6 +5260,8 @@ document.addEventListener('change', async (event) => {
     // Já tratado no evento input.
   } else if (target.name === 'color' && target.closest('form[data-form="list"]')) {
     updateListPreview();
+  } else if (target.id === 'l-project') {
+    $('#l-due-field').hidden = !target.checked;
   } else if (target.dataset.stepDone !== undefined) {
     draftSteps[Number(target.dataset.stepDone)].done = target.checked;
     renderSteps();

@@ -72,7 +72,19 @@ Em Config. > Lembretes com o app fechado, marque "Receber neste aparelho" em cad
 - Concluir, Adiar e Amanhã na notificação não abrem o app (desde a v15): o service worker registra no aparelho e avisa o servidor. Sem internet, a mudança sobe quando o app abrir.
 - Sem widget Android, Google Agenda, listas compartilhadas ou importação direta do To Do.
 
-## Estado do projeto (27 de novembro de 2026, v41)
+## Estado do projeto (6 de dezembro de 2026, v42)
+
+### v42, 6 de dezembro: listas que são projetos, com barra de progresso, e mais emojis
+
+Pedido (ideia 2 do brainstorm, aprovada pela tela de demonstração no Claude Design: https://claude.ai/artifact/ByHcKibUzYCKkcwubYpgVi).
+
+- **Marcar como projeto:** botão "É um projeto" em Nova lista e Editar lista; ligado, aparece "Prazo do projeto (opcional)". Campos novos na lista: `project` (true/false) e `due` (AAAA-MM-DD ou vazio). O servidor guarda a lista como veio, então não precisou mudar o Worker.
+- **Em Listas:** a linha do projeto mostra "12 de 30", uma barra e uma linha embaixo com o percentual, o prazo ("até 15/01", "prazo hoje") e, se vencido com tarefas abertas, "prazo era ontem, 2 abertas" em vermelho. Tudo feito: "Concluído". Dentro da lista, o subtítulo ganha "projeto: 12 de 30".
+- **Conta:** tarefas da lista que não estão na Lixeira; feitas = qualquer situação que não seja aberta. Tarefas que se repetem ficam fora (nunca acabam), com o aviso "1 que se repete não conta". Etapas não entram na conta.
+- **Emojis da lista:** de 12 para 40 sugestões (rotina, compromisso, remédio, saúde, casa, estudo, viagem etc.), mais o "Outro" para digitar qualquer um. Emoji é texto da fonte do aparelho: não pesa nada.
+- **Testado:** no modo demonstração numa origem local, no celular (375 px, claro e escuro): ligar o projeto mostra o prazo, salvar, barra em 20% com o prazo vencido e a repetição fora da conta; grade com 42 botões; sem erros no console. Não testado no celular real.
+
+## Estado anterior (27 de novembro de 2026, v41)
 
 ### v41, 27 de novembro: Notas (rascunhos de ideias)
 
