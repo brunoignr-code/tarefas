@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Quadro do projeto no celular</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Nunito:wght@500;600;700&display=swap">
+<style>
+body{margin:0}
+button{font:inherit;color:inherit;cursor:pointer}
+a{color:#0F6B4C}a:hover{color:#093F2D}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; background: #F3F8F3; color: #14291F; font-family: Nunito, system-ui, sans-serif; display: flex; flex-direction: column; overflow: hidden">
+
+  <header style="background: #0F6B4C; color: #FFFEFA; padding: 12px 16px 18px; border-radius: 0 0 30px 30px; display: flex; flex-direction: column; gap: 12px">
+    <div style="display: flex; align-items: center; gap: 8px">
+      <button aria-label="Voltar para Listas" style="width: 44px; height: 44px; border: 0; border-radius: 999px; background: rgba(255, 255, 255, 0.14); color: #FFFEFA; display: grid; place-items: center"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"></path></svg></button>
+      <span style="flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 5px 16px 5px 16px; background: #FFFEFA; color: #A8532F; font-size: 17px; font-weight: 700">M</span>
+      <div style="flex: 1; min-width: 0">
+        <h1 style="margin: 0; font-size: 22px; line-height: 1.15; font-weight: 700">Mudança</h1>
+        <div style="font-size: 12.5px; font-weight: 600; color: rgba(255, 255, 255, 0.85)">projeto: 12 de 30 · até 15/01</div>
+      </div>
+      <button aria-label="Opções da lista" style="width: 44px; height: 44px; border: 0; border-radius: 999px; background: rgba(255, 255, 255, 0.14); color: #FFFEFA; display: grid; place-items: center"><svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.7"></circle><circle cx="12" cy="12" r="1.7"></circle><circle cx="19" cy="12" r="1.7"></circle></svg></button>
+    </div>
+    <div style="height: 6px; border-radius: 999px; background: rgba(255, 255, 255, 0.22); overflow: hidden"><div style="width: 40%; height: 100%; border-radius: 999px; background: #FFFEFA"></div></div>
+    <div role="tablist" aria-label="Modo de ver" style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; padding: 4px; border-radius: 999px; background: rgba(0, 0, 0, 0.18)">
+      <button role="tab" aria-selected="false" style="height: 38px; border: 0; border-radius: 999px; background: none; color: rgba(255, 255, 255, 0.85); font-size: 14px; font-weight: 600">Lista</button>
+      <button role="tab" aria-selected="true" style="height: 38px; border: 0; border-radius: 999px; background: #FFFEFA; color: #0F6B4C; font-size: 14px; font-weight: 700">Quadro</button>
+    </div>
+  </header>
+
+  <div style="display: flex; gap: 6px; padding: 14px 16px 4px; overflow: hidden">
+    <button style="flex: none; height: 36px; padding: 0 14px; border: 0; border-radius: 999px; background: #14291F; color: #FFFEFA; font-size: 13.5px; font-weight: 700">A fazer 8</button>
+    <button style="flex: none; height: 36px; padding: 0 14px; border: 0; border-radius: 999px; background: #E2EDE4; color: #14291F; font-size: 13.5px; font-weight: 600">Fazendo 3</button>
+    <button style="flex: none; height: 36px; padding: 0 14px; border: 0; border-radius: 999px; background: #E2EDE4; color: #14291F; font-size: 13.5px; font-weight: 600">Esperando 2</button>
+    <button style="flex: none; height: 36px; padding: 0 14px; border: 0; border-radius: 999px; background: #E2EDE4; color: #14291F; font-size: 13.5px; font-weight: 600">Feito 12</button>
+  </div>
+
+  <div style="flex: 1; min-height: 0; display: flex; gap: 12px; padding: 8px 0 0 16px; overflow: hidden">
+    <section aria-label="Coluna A fazer" style="flex: none; width: 318px; display: flex; flex-direction: column; gap: 8px">
+      <div style="background: #FFFEFA; border-radius: 8px 22px 8px 22px; box-shadow: 0 4px 12px rgba(20, 41, 31, 0.07); padding: 12px 14px; display: flex; flex-direction: column; gap: 6px">
+        <div style="font-size: 15.5px; font-weight: 600">Contratar a transportadora</div>
+        <div style="display: flex; gap: 6px; flex-wrap: wrap; font-size: 12.5px; font-weight: 600; color: #4F6358"><span style="padding: 2px 8px; border-radius: 999px; background: #FBE6E4; color: #A12C1F">ontem</span><span style="padding: 2px 8px; border-radius: 999px; background: #EEF4EF">★ importante</span></div>
+      </div>
+      <div style="background: #FFFEFA; border-radius: 8px 22px 8px 22px; box-shadow: 0 4px 12px rgba(20, 41, 31, 0.07); padding: 12px 14px; display: flex; flex-direction: column; gap: 6px">
+        <div style="font-size: 15.5px; font-weight: 600">Separar roupas para doar</div>
+        <div style="display: flex; gap: 6px; flex-wrap: wrap; font-size: 12.5px; font-weight: 600; color: #4F6358"><span style="padding: 2px 8px; border-radius: 999px; background: #EEF4EF">sáb, 12/12</span><span style="padding: 2px 8px; border-radius: 999px; background: #EEF4EF">etapas 1 de 4</span></div>
+      </div>
+      <div style="background: #FFFEFA; border-radius: 8px 22px 8px 22px; padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; box-shadow: 0 14px 28px rgba(20, 41, 31, 0.22), 0 0 0 2px #0F6B4C; transform: rotate(-2deg) translateX(18px)">
+        <div style="display: flex; align-items: center; gap: 8px"><svg viewBox="0 0 24 24" width="16" height="16" fill="#0F6B4C" aria-hidden="true"><circle cx="9" cy="6" r="1.6"></circle><circle cx="15" cy="6" r="1.6"></circle><circle cx="9" cy="12" r="1.6"></circle><circle cx="15" cy="12" r="1.6"></circle><circle cx="9" cy="18" r="1.6"></circle><circle cx="15" cy="18" r="1.6"></circle></svg><span style="font-size: 15.5px; font-weight: 600">Embalar os livros</span></div>
+        <div style="font-size: 12.5px; font-weight: 600; color: #0F6B4C">Arrastando para Fazendo →</div>
+      </div>
+      <div style="background: #FFFEFA; border-radius: 8px 22px 8px 22px; box-shadow: 0 4px 12px rgba(20, 41, 31, 0.07); padding: 12px 14px; display: flex; flex-direction: column; gap: 6px">
+        <div style="font-size: 15.5px; font-weight: 600">Trocar o endereço no banco</div>
+        <div style="display: flex; gap: 6px; flex-wrap: wrap; font-size: 12.5px; font-weight: 600; color: #4F6358"><span style="padding: 2px 8px; border-radius: 999px; background: #EEF4EF">seg, 14/12</span></div>
+      </div>
+      <div style="background: #FFFEFA; border-radius: 8px 22px 8px 22px; box-shadow: 0 4px 12px rgba(20, 41, 31, 0.07); padding: 12px 14px">
+        <div style="font-size: 15.5px; font-weight: 600">Pedir religação da luz</div>
+      </div>
+      <div style="padding: 2px 4px; font-size: 13px; font-weight: 600; color: #4F6358">+ 3 cartões · role para ver</div>
+    </section>
+    <section aria-label="Coluna Fazendo, parcialmente visível" style="flex: none; width: 318px; display: flex; flex-direction: column; gap: 8px; opacity: 0.6">
+      <div style="height: 64px; border-radius: 8px 22px 8px 22px; border: 2px dashed #0F6B4C; background: #E2EDE4"></div>
+      <div style="background: #FFFEFA; border-radius: 8px 22px 8px 22px; padding: 12px 14px; font-size: 15.5px; font-weight: 600">Orçar caixas</div>
+    </section>
+  </div>
+
+  <div style="padding: 6px 16px 8px; font-size: 12.5px; font-weight: 600; color: #4F6358; text-align: center">Segure um cartão para arrastar · ou ⋯ › Mover para…</div>
+
+  <nav aria-label="Navegação principal" style="margin: 0 16px 14px; height: 64px; box-sizing: border-box; padding: 0 8px; border-radius: 999px; background: #14291F; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); align-items: center; box-shadow: 0 8px 20px rgba(20, 41, 31, 0.28)">
+    <button style="height: 48px; border: 0; background: none; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; color: rgba(255, 255, 255, 0.8); font-size: 11.5px; font-weight: 600"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><path d="M12 2.5v2M12 19.5v2M4.6 4.6l1.4 1.4M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4L6 18M18 6l1.4-1.4"></path></svg>Hoje</button>
+    <button style="height: 48px; border: 0; background: none; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; color: rgba(255, 255, 255, 0.8); font-size: 11.5px; font-weight: 600"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="5.5" width="16" height="14.5" rx="3"></rect><path d="M4 10.5h16M8.5 3v4M15.5 3v4"></path></svg>Próximos</button>
+    <button aria-label="Anotar tarefa" style="justify-self: center; width: 52px; height: 52px; border: 0; border-radius: 8px 24px 8px 24px; background: #FFFEFA; display: grid; place-items: center"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="#14291F" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg></button>
+    <button aria-current="page" style="height: 48px; border: 0; border-radius: 999px; background: rgba(255, 255, 255, 0.14); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; color: #FFFEFA; font-size: 11.5px; font-weight: 700"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M9 7h11M9 12h11M9 17h11M4.5 7h.01M4.5 12h.01M4.5 17h.01"></path></svg>Listas</button>
+    <button style="height: 48px; border: 0; background: none; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; color: rgba(255, 255, 255, 0.8); font-size: 11.5px; font-weight: 600"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 8h9M17 8h3M4 16h3M11 16h9"></path><circle cx="15" cy="8" r="2"></circle><circle cx="9" cy="16" r="2"></circle></svg>Config.</button>
+  </nav>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>
