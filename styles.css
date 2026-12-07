@@ -821,20 +821,14 @@ button.wk:not(.today):hover { background: var(--head-btn); }
 .leaf-kicker { display: flex; align-items: center; gap: 6px; font-size: .88rem; font-weight: 600; letter-spacing: .09em; text-transform: uppercase; color: var(--primary); }
 .leaf-kicker .i { width: 15px; height: 15px; stroke-width: 2.2; }
 
-/* Cartão "A seguir" (lembrete) e o de Hoje vazia, subindo sobre o cabeçalho */
+/* Cartão de Hoje vazia, subindo sobre o cabeçalho */
 .next-slot:empty { display: none; }
-.next-card { display: grid; gap: .85rem; margin: 0 0 6px; padding: 1.1rem 1.25rem 1.25rem; }
 .hero.lifted + .next-slot > .next-card, .hero.lifted + .next-slot:empty + .empty-card { margin-top: -2.5rem; }
-.next-card .ib { position: absolute; top: 6px; right: 6px; }
-.next-title { display: block; width: 100%; margin: 4px 0 0; padding: 0 36px 0 0; border: 0; background: none; text-align: left; font-size: 1.32rem; line-height: 1.2; font-weight: 600; overflow-wrap: anywhere; }
-.next-card .chips { margin-top: 4px; }
-.next-actions { display: flex; gap: 8px; }
 .pill-btn {
   min-height: 48px; padding: 0 1.4rem; border: 0; border-radius: 999px; background: var(--soft); color: var(--text);
   font-size: 1.12rem; font-weight: 600; display: inline-flex; align-items: center; justify-content: center; gap: 6px; text-decoration: none;
 }
 .pill-btn.primary { background: var(--primary); color: var(--on-primary); flex: 1; }
-.next-more { justify-self: start; min-height: 36px; margin: -4px 0 -6px; padding: 0; border: 0; background: none; color: var(--primary); font-weight: 600; font-size: .88rem; text-decoration: underline; }
 .empty-card { display: grid; justify-items: start; gap: .85rem; margin: 0 0 6px; padding: 1.5rem 1.4rem; }
 .empty-card .leaf-big { width: 44px; height: 44px; border: 3px solid var(--primary); border-radius: 6px 24px 6px 24px; }
 .empty-card h2 { margin: 0; display: block; font-size: 1.32rem; line-height: 1.2; font-weight: 700; color: var(--text); text-transform: none; letter-spacing: 0; }
@@ -989,7 +983,7 @@ h1 { font-size: var(--t-2xl); font-weight: var(--w-strong); }
   font-size: var(--t-xs); font-weight: var(--w-mid); letter-spacing: .08em; text-transform: uppercase;
 }
 .hero h1, .task-hero .title-input { font-weight: var(--w-strong); }
-.next-title, .empty-card h2, .sheet .form-head h2, .guard-sheet h3, .form-head h2 { font-weight: var(--w-strong); }
+.empty-card h2, .sheet .form-head h2, .guard-sheet h3, .form-head h2 { font-weight: var(--w-strong); }
 .task-title { font-weight: var(--w-mid); }
 .chips, .help, .subtitle, small { font-weight: var(--w-text); }
 .btn, .chip, .pill-btn, .link, .tile, .segments button { font-weight: var(--w-mid); }
@@ -1303,7 +1297,6 @@ dialog:has(.task-form) { background: var(--bg); }
 /* ---------- Pequenos acertos de peso e tamanho ---------- */
 .nav-item, .nav-item .label { font-weight: var(--w-mid); }
 .toast { font-size: var(--t-sm); font-weight: var(--w-mid); }
-.next-card .chips { font-size: var(--t-sm); }
 .qp-ramo > div { font-size: var(--t-md); font-weight: var(--w-mid); }
 .qp-ramo > div.qp-title { font-size: var(--t-lg); font-weight: var(--w-strong); }
 body.anotar-open .qa input { font-size: var(--t-xl); font-weight: var(--w-strong); }

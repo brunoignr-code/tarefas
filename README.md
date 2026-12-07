@@ -72,7 +72,14 @@ Em Config. > Lembretes com o app fechado, marque "Receber neste aparelho" em cad
 - Concluir, Adiar e Amanhã na notificação não abrem o app (desde a v15): o service worker registra no aparelho e avisa o servidor. Sem internet, a mudança sobe quando o app abrir.
 - Sem widget Android, Google Agenda, listas compartilhadas ou importação direta do To Do.
 
-## Estado do projeto (7 de dezembro de 2026, v43)
+## Estado do projeto (7 de dezembro de 2026, v44)
+
+### v44, 7 de dezembro: sem o cartão grande de lembrete em Hoje
+
+Pedido do usuário: o cartão "Lembrete · …" com Concluir e Adiar no alto de Hoje saiu, inclusive para lembretes do dia. A tarefa atrasada continua na lista de Hoje como antes, e o horário do próximo lembrete de hoje segue destacado na lista.
+
+- **Adiar o lembrete…** (10 minutos, 1 hora, hoje à noite, amanhã ou dia e horário) e **Dispensar o lembrete**, que só existiam no cartão, foram para o menu ⋯ da tarefa e aparecem quando há lembrete tocado e pendente.
+- **Testado** no modo demonstração (375 px): sem cartão, tarefa de sexta com lembrete pendente na lista, menu com Adiar e Dispensar, Dispensar zera o número do título; sem erros no console. Não testado no celular real.
 
 ### v43, 7 de dezembro: sem a linha de lembrete fora de Hoje
 

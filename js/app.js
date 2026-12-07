@@ -26,7 +26,7 @@ import {
 const INBOX = 'inbox';
 // Atualize junto com CACHE em sw.js a cada publicação.
 const APP_NAME = 'Minha lista de afazeres';
-const APP_VERSION = 'v43 · 07/12/2026';
+const APP_VERSION = 'v44 · 07/12/2026';
 const WEEKDAYS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 const WEEKDAYS_FULL = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
 const FREQ_LABELS = {
@@ -744,51 +744,12 @@ function renderReminders() {
   const name = DEMO ? `Demonstração · ${APP_NAME}` : APP_NAME;
   document.title = due.length ? `(${due.length}) ${name}` : name;
   updateRestoreButton();
-  // O lembrete aparece só em Hoje, logo abaixo do título. Fora de Hoje não há aviso
-  // (v43: a linha "Lembrete: … Ver em Hoje" saiu a pedido do usuário).
-  const slot = $('#view-reminders');
-  if (!slot) return;
-  // Em Hoje, um cartão só: o lembrete vencido mais antigo (com "e mais N" para os outros)
-  // ou, sem nenhum vencido, o próximo de hoje.
-  const next = nextShown();
-  if (!next) {
-    slot.innerHTML = '';
-  } else {
-    const { task, time, due, total } = next;
-    const late = due && (parseLocalTime(now) - parseLocalTime(time)) / 60000 > 15;
-    const when = time.slice(0, 10) === today() ? time.slice(11) : formatDateTime(time).toLowerCase();
-    const label = due ? (late ? 'Lembrete' : 'Lembrete agora') : 'A seguir';
-    const meta = [
-      task.listId !== INBOX && findList(task.listId) ? listChip(findList(task.listId)) : '',
-      task.deadline === today() ? '<span>vence hoje</span>' : '',
-      isOverdue(task, today()) ? `<span class="chip-overdue">Era até ${escapeHtml(formatDate(task.deadline).toLowerCase())}</span>` : '',
-    ].filter(Boolean).join('');
-    const others = total - 1;
-    slot.innerHTML = `
-    <section class="leaf-card big next-card" aria-label="${label}">
-      <div>
-        <div class="leaf-kicker">${ico('bell')}${label} · ${escapeHtml(when)}</div>
-        <button class="next-title" data-action="open" data-id="${task.id}">${escapeHtml(task.title)}</button>
-        ${meta ? `<div class="chips">${meta}</div>` : ''}
-      </div>
-      ${due ? `<button class="ib" data-action="dismiss" data-id="${task.id}" aria-label="Dispensar lembrete: ${escapeHtml(task.title)}" title="Dispensar">${ico('x')}</button>` : ''}
-      <div class="next-actions">
-        <button class="pill-btn primary" data-action="complete" data-id="${task.id}">Concluir</button>
-        <button class="pill-btn" data-action="snooze-menu" data-id="${task.id}" aria-haspopup="dialog">Adiar</button>
-      </div>
-      ${others > 0 ? `<button class="next-more" data-action="next-more" aria-label="Ver o próximo lembrete pendente (mais ${others})">e mais ${others}</button>` : ''}
-    </section>`;
-  }
-  // O cabeçalho só sobe por baixo de um cartão quando há cartão logo depois dele.
-  $('#view > .hero')?.classList.toggle('lifted', !!slot.innerHTML.trim() || !!$('#view > .empty-card'));
+  // Sem cartão nem linha de lembrete nas telas, a pedido do usuário: a linha
+  // "Lembrete: … Ver em Hoje" saiu na v43 e o cartão grande de Hoje na v44.
+  // O lembrete segue nas notificações, no número do título e na lista de Hoje.
+  // O cabeçalho de Hoje só sobe por baixo do cartão de "Nada para hoje".
+  $('#view > .hero')?.classList.toggle('lifted', !!$('#view > .empty-card'));
 }
-
-const parseLocalTime = (value) => {
-  const [date, time = '00:00'] = value.split('T');
-  const [y, m, d] = date.split('-').map(Number);
-  const [h, min] = time.split(':').map(Number);
-  return new Date(y, m - 1, d, h, min).getTime();
-};
 
 /** "às 10:00" hoje, "amanhã, 09:00" nos outros dias. */
 const timeWords = (time) => (time.slice(0, 10) === today() ? `às ${time.slice(11)}` : formatDateTime(time).toLowerCase());
@@ -1218,24 +1179,19 @@ function todayTime(task, nowTime) {
 }
 
 /**
- * Cartão "A seguir": os lembretes vencidos, do mais antigo ao mais novo.
- * Sem nenhum vencido, o próximo lembrete de hoje; sem nenhum, a lista vem vazia.
+ * Tarefa cujo horário fica destacado na lista de Hoje: o lembrete vencido de hoje mais
+ * antigo ou, sem nenhum, o próximo lembrete de hoje.
  */
-function nextUp() {
+function highlightedTaskId() {
   const now = localDateTime();
-  const due = dueReminders(state.tasks, now).map((task) => ({ task, time: activeReminder(task, now), due: true }))
-    .sort((a, b) => a.time.localeCompare(b.time));
-  if (due.length) return due;
-  const soon = openTasks().map((task) => ({ task, time: shownReminder(task, now), due: false }))
-    .filter((item) => item.time && item.time > now && item.time.slice(0, 10) === today())
-    .sort((a, b) => a.time.localeCompare(b.time));
-  return soon.slice(0, 1);
+  const isToday = (time) => time && time.slice(0, 10) === today();
+  const due = dueReminders(state.tasks, now).map((task) => ({ task, time: activeReminder(task, now) }))
+    .filter((item) => isToday(item.time));
+  const soon = openTasks().map((task) => ({ task, time: shownReminder(task, now) }))
+    .filter((item) => isToday(item.time) && item.time > now);
+  const [first] = (due.length ? due : soon).sort((a, b) => a.time.localeCompare(b.time));
+  return first?.task.id;
 }
-
-const nextShown = () => {
-  const list = nextUp();
-  return list.length ? { ...list[(state.nextIndex || 0) % list.length], total: list.length } : null;
-};
 
 /** Faixa da semana do cabeçalho de Hoje: tocar num dia abre Próximos rolado até ele. */
 function weekStrip(now, hasToday) {
@@ -1275,7 +1231,7 @@ function todayView() {
   const opts = { showWhen: false, showList: true };
   const clock = nowTime.slice(11);
   const hourOf = (iso) => localDateTime(new Date(iso)).slice(11);
-  const highlight = nextShown()?.task.id;
+  const highlight = highlightedTaskId();
   const logRow = (item) => `
     <li class="task is-done">
       <span class="tm">${escapeHtml(hourOf(item.completedAt))}</span>
@@ -3125,6 +3081,9 @@ function openTaskMenu(id) {
     !open && ['Reabrir', async () => { close(); await reopen(id); }, { icon: 'undo' }],
     ['Abrir detalhes', () => openTask(id), { icon: 'edit' }],
     open && ['Escolher outra data…', () => openDatePicker(id), { icon: 'calendar' }],
+    // v44: Adiar e Dispensar vieram do cartão de lembrete de Hoje, que saiu.
+    open && activeReminder(task, localDateTime()) && ['Adiar o lembrete…', () => openSnoozeSheet(id), { icon: 'clock' }],
+    open && activeReminder(task, localDateTime()) && ['Dispensar o lembrete', async () => { close(); await saveTask(dismissReminder(findTask(id), localDateTime())); render(); }, { icon: 'bell' }],
     open && restorableReminder(task) && ['Mostrar a notificação de novo', async () => { close(); await notifyAgain(id); }, { icon: 'bell' }],
     open && task.when && task.when !== today() && task.when !== tomorrow && ['Fazer hoje', async () => { close(); await moveToDate(id, today()); }, { icon: 'sun' }],
     open && task.when && !task.repeat && ['Tirar a data', async () => { close(); await moveToDate(id, null); }, { icon: 'x' }],
@@ -4674,10 +4633,6 @@ const clickActions = {
   open: (el) => openTask(el.dataset.id),
   reopen: (el) => reopen(el.dataset.id),
   snooze: (el) => handleReminderAction('snooze', el.dataset.id, false),
-  dismiss: async (el) => {
-    await saveTask(dismissReminder(findTask(el.dataset.id), localDateTime()));
-    render();
-  },
   'close-dialog': () => closeDialog(),
   // Concluir, Reabrir, Duplicar e Pular salvam antes o que foi mudado na janela.
   'complete-from-dialog': async (el) => {
@@ -5024,7 +4979,6 @@ const clickActions = {
     state.calMonth = `${Math.floor(index / 12)}-${String((index % 12) + 1).padStart(2, '0')}`;
     render();
   },
-  'snooze-menu': (el) => openSnoozeSheet(el.dataset.id),
   'set-notify-second': async (el) => {
     await saveSettings({ notifySecond: el.dataset.value });
     render();
@@ -5051,11 +5005,6 @@ const clickActions = {
   },
   anotar: () => openAnotar(),
   'anotar-close': () => closeAnotar(),
-  'next-more': () => {
-    state.nextIndex = (state.nextIndex || 0) + 1;
-    renderReminders();
-    $('#view-reminders .next-title')?.focus();
-  },
   'quick-repeat': () => openQuickRepeat(),
   'quick-list': () => openQuickList(),
   export: exportData,
@@ -5516,7 +5465,6 @@ window.addEventListener('hashchange', (event) => {
   if (leaving) leaveNote(leaving[1]);
   state.quick = {};
   state.dayScrolled = null;
-  state.nextIndex = 0;
   state.quickNotes = '';
   if (anotarOpen) closeAnotar({ back: false });
   // Trocar de tela encerra a seleção de várias tarefas.
