@@ -495,11 +495,6 @@ body.selecting .toast { bottom: calc(var(--nav-h) + 84px + env(safe-area-inset-b
 .chip-here { display: inline-block; margin-left: 6px; padding: 1px 8px; border-radius: 99px; background: var(--soft); color: var(--primary); font-size: .78rem; font-weight: 600; vertical-align: middle; }
 
 /* Lembretes pendentes fora de Hoje: uma linha só. */
-.reminder-line { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 8px 12px; margin-bottom: 10px; border-radius: var(--radius); background: var(--banner); color: var(--on-banner); text-decoration: none; font-weight: 600; }
-.reminder-line > .i { color: var(--primary); flex: none; }
-.reminder-line .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.reminder-line .go { display: inline-flex; align-items: center; gap: 2px; color: var(--primary); font-size: .88rem; flex: none; }
-.reminder-line .go .i { width: 16px; height: 16px; }
 /* Backup do Drive atrasado. */
 .drive-warning { display: flex; align-items: center; gap: 12px; padding: 12px 14px; margin-bottom: 14px; border-radius: var(--radius); background: var(--danger-soft); color: var(--text); text-decoration: none; }
 .drive-warning > .i:first-child { color: var(--danger); flex: none; }
@@ -849,7 +844,6 @@ button.wk:not(.today):hover { background: var(--head-btn); }
 .drive-warning { background: var(--later); color: var(--on-later); border-radius: var(--leaf-radius); margin: 12px 0 6px; }
 .drive-warning > .i:first-child, .drive-warning small { color: var(--on-later); }
 .drive-warning small { opacity: .85; }
-.reminder-line { border-radius: var(--leaf-radius); }
 
 /* 3. Ramo: linha vertical com uma folha por item */
 .ramo { --tm-w: 3.6rem; position: relative; display: grid; gap: 0; list-style: none; margin: 10px 0 0; padding: 0; }

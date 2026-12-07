@@ -26,7 +26,7 @@ import {
 const INBOX = 'inbox';
 // Atualize junto com CACHE em sw.js a cada publicação.
 const APP_NAME = 'Minha lista de afazeres';
-const APP_VERSION = 'v42 · 06/12/2026';
+const APP_VERSION = 'v43 · 07/12/2026';
 const WEEKDAYS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 const WEEKDAYS_FULL = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
 const FREQ_LABELS = {
@@ -744,17 +744,10 @@ function renderReminders() {
   const name = DEMO ? `Demonstração · ${APP_NAME}` : APP_NAME;
   document.title = due.length ? `(${due.length}) ${name}` : name;
   updateRestoreButton();
-  // Em Hoje, o lembrete fica logo abaixo do título; nas outras telas, no topo.
+  // O lembrete aparece só em Hoje, logo abaixo do título. Fora de Hoje não há aviso
+  // (v43: a linha "Lembrete: … Ver em Hoje" saiu a pedido do usuário).
   const slot = $('#view-reminders');
-  $('#reminders').innerHTML = '';
-  // Fora de Hoje, uma linha só, para os cartões não empurrarem o conteúdo da tela.
-  if (!slot) {
-    if (due.length) {
-      const text = due.length === 1 ? `Lembrete: ${due[0].title}` : `${due.length} lembretes pendentes`;
-      $('#reminders').innerHTML = `<a class="reminder-line" href="#today">${ico('bell')}<span class="grow">${escapeHtml(text)}</span><span class="go">Ver em Hoje${ico('right')}</span></a>`;
-    }
-    return;
-  }
+  if (!slot) return;
   // Em Hoje, um cartão só: o lembrete vencido mais antigo (com "e mais N" para os outros)
   // ou, sem nenhum vencido, o próximo de hoje.
   const next = nextShown();

@@ -72,7 +72,13 @@ Em Config. > Lembretes com o app fechado, marque "Receber neste aparelho" em cad
 - Concluir, Adiar e Amanhã na notificação não abrem o app (desde a v15): o service worker registra no aparelho e avisa o servidor. Sem internet, a mudança sobe quando o app abrir.
 - Sem widget Android, Google Agenda, listas compartilhadas ou importação direta do To Do.
 
-## Estado do projeto (6 de dezembro de 2026, v42)
+## Estado do projeto (7 de dezembro de 2026, v43)
+
+### v43, 7 de dezembro: sem a linha de lembrete fora de Hoje
+
+Pedido do usuário: a linha "Lembrete: … · Ver em Hoje" que aparecia no topo de Próximos, Listas, Config. e das outras telas (desde a v20) incomodava e saiu. O lembrete continua no cartão de Hoje, nas notificações e no número do título da aba. A linha mostrava qualquer lembrete já passado e não dispensado, mesmo de tarefa cujo Quando é outro dia.
+
+## Estado anterior (6 de dezembro de 2026, v42)
 
 ### v42, 6 de dezembro: listas que são projetos, com barra de progresso, e mais emojis
 
