@@ -811,6 +811,26 @@ details.more-row[open] > summary > .i:last-child { transform: rotate(90deg); }
 .wk.today b { color: var(--on-head-pill); font-weight: 700; }
 .wk.today.has i { background: var(--head-dot); }
 button.wk:not(.today):hover { background: var(--head-btn); }
+/* Faixa dinâmica (Config. › Geral): legenda com setas; o dedo desliza na horizontal */
+.week-box { touch-action: pan-y; overflow: hidden; }
+.week-cap { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 32px; margin-bottom: 2px; }
+.week-name { font-size: var(--t-xs); font-weight: var(--w-mid); letter-spacing: .06em; text-transform: uppercase; color: var(--head-sub); }
+.week-name small { font-size: inherit; letter-spacing: 0; text-transform: none; }
+.week-arrows { display: flex; align-items: center; gap: 4px; }
+.week-arrow, .week-today {
+  height: 32px; border: 0; border-radius: 999px; background: none; color: var(--on-head);
+  display: grid; place-items: center; padding: 0;
+}
+.week-arrow { width: 32px; }
+.week-arrow .i { width: 18px; height: 18px; }
+.week-arrow:disabled { opacity: .3; }
+.week-arrow:not(:disabled):hover, .week-today:hover { background: var(--head-btn); }
+.week-today { padding: 0 12px; background: var(--head-btn); font-size: var(--t-xs); font-weight: var(--w-strong); }
+.week.slide-next { animation: week-in-next .22s ease-out; }
+.week.slide-prev { animation: week-in-prev .22s ease-out; }
+@keyframes week-in-next { from { transform: translateX(28px); opacity: 0; } }
+@keyframes week-in-prev { from { transform: translateX(-28px); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .week.slide-next, .week.slide-prev { animation: none; } }
 
 /* 2. Cartão-folha */
 .leaf-card {
@@ -1049,6 +1069,8 @@ h1 { font-size: var(--t-2xl); font-weight: var(--w-strong); }
 /* Ramo com os dias (Próximos, calendário e Concluídas) */
 .ramo-day { position: relative; display: grid; grid-template-columns: var(--tm-w) 44px minmax(0, 1fr); align-items: center; min-height: 36px; margin-top: 8px; list-style: none; }
 .ramo-day:first-child { margin-top: 0; }
+/* Vindo da faixa da semana, o dia não encosta no topo da tela */
+#view h2[data-day], .ramo-day { scroll-margin-top: 24px; }
 .ramo-day i { justify-self: center; width: 10px; height: 10px; border-radius: 999px; background: var(--primary); position: relative; z-index: 1; }
 .ramo-day h2 { margin: 0; display: block; font-size: var(--t-xs); font-weight: var(--w-mid); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
 .ramo-day.current h2 { color: var(--primary); }

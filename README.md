@@ -72,7 +72,16 @@ Em Config. > Lembretes com o app fechado, marque "Receber neste aparelho" em cad
 - Concluir, Adiar e Amanhã na notificação não abrem o app (desde a v15): o service worker registra no aparelho e avisa o servidor. Sem internet, a mudança sobe quando o app abrir.
 - Sem widget Android, Google Agenda, listas compartilhadas ou importação direta do To Do.
 
-## Estado do projeto (7 de dezembro de 2026, v44)
+## Estado do projeto (16 de dezembro de 2026, v45)
+
+### v45, 16 de dezembro: faixa da semana que desliza
+
+Pedido do usuário: poder ver as próximas semanas na faixa de dias de Hoje.
+
+- **Config. › Geral › Faixa da semana em Hoje:** *Estática* (padrão, como antes) ou *Dinâmica*. É do aparelho (não sincroniza), porque o deslize pode disputar com o gesto de voltar do Android.
+- **Dinâmica:** deslizar a faixa para a esquerda mostra a próxima semana; para a direita, volta (nunca antes da semana atual). Legenda "Esta semana", "Próxima semana · 20–26 dez" ou "27 dez – 2 jan", setas ‹ › (servem no notebook) e botão **Hoje** para voltar. O título, as folhinhas e o "X de Y feitas" continuam sendo de hoje. A faixa volta para a semana atual ao sair de Hoje ou na virada do dia. Tocar num dia continua abrindo Próximos.
+- **Próximos:** ao chegar pela faixa, o dia fica com 24 px de folga no topo (antes encostava na borda).
+- **Testado** no modo demonstração (375 px): deslize simulado nos dois sentidos, toque logo após o deslize não abre Próximos, setas, Hoje, virada de mês, volta ao sair de Hoje, folga em Próximos; sem erros no console. Não testado no celular real (o deslize de verdade e o gesto de voltar do Android).
 
 ### v44, 7 de dezembro: sem o cartão grande de lembrete em Hoje
 

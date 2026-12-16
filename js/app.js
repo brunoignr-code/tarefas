@@ -26,7 +26,7 @@ import {
 const INBOX = 'inbox';
 // Atualize junto com CACHE em sw.js a cada publicação.
 const APP_NAME = 'Minha lista de afazeres';
-const APP_VERSION = 'v44 · 07/12/2026';
+const APP_VERSION = 'v45 · 16/12/2026';
 const WEEKDAYS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 const WEEKDAYS_FULL = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
 const FREQ_LABELS = {
@@ -1193,12 +1193,30 @@ function highlightedTaskId() {
   return first?.task.id;
 }
 
+/** Faixa da semana: fixa (só a semana atual) ou dinâmica (desliza semana a semana para frente). */
+const weekDynamic = () => state.settings.weekStrip === 'dynamic';
+const WEEK_MAX = 104;
+
+/** "21–27 dez" ou "28 dez – 3 jan". */
+function weekRange(first) {
+  const last = addDays(first, 6);
+  const month = (iso) => new Date(`${iso}T12:00`).toLocaleDateString('pt-BR', { month: 'short' }).replace('.', '');
+  const day = (iso) => Number(iso.slice(8));
+  return month(first) === month(last)
+    ? `${day(first)}–${day(last)} ${month(last)}`
+    : `${day(first)} ${month(first)} – ${day(last)} ${month(last)}`;
+}
+
 /** Faixa da semana do cabeçalho de Hoje: tocar num dia abre Próximos rolado até ele. */
 function weekStrip(now, hasToday) {
   const weekStart = Number(state.settings.weekStart) === 1 ? 1 : 0;
   const [y, m, d] = now.split('-').map(Number);
   const dow = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
-  const first = addDays(now, -((dow - weekStart + 7) % 7));
+  // Semana mostrada: volta para a atual ao virar o dia ou com a faixa fixa.
+  if (!weekDynamic() || state.weekDay !== now) state.weekOffset = 0;
+  state.weekDay = now;
+  const offset = state.weekOffset || 0;
+  const first = addDays(now, -((dow - weekStart + 7) % 7) + offset * 7);
   const withTasks = new Set(openTasks().filter((t) => t.when > now).map((t) => t.when));
   const days = Array.from({ length: 7 }, (_, i) => {
     const date = addDays(first, i);
@@ -1210,7 +1228,36 @@ function weekStrip(now, hasToday) {
     if (date === now) return `<span class="wk today${has ? ' has' : ''}" aria-current="date" aria-label="Hoje, ${WEEKDAYS_FULL[index].toLowerCase()}, ${day}">${name}<b>${day}</b><i></i></span>`;
     return `<a class="wk${has ? ' has' : ''}" href="#upcoming/${date}" aria-label="${WEEKDAYS_FULL[index]}, ${day}${has ? ', com tarefas' : ''}: ver em Próximos">${name}<b>${day}</b><i></i></a>`;
   });
-  return `<nav class="week" aria-label="Esta semana">${days.join('')}</nav>`;
+  const range = weekRange(first);
+  const nav = `<nav class="week" aria-label="${offset ? `Semana de ${range}` : 'Esta semana'}">${days.join('')}</nav>`;
+  if (!weekDynamic()) return nav;
+  const name = offset === 0 ? 'Esta semana' : offset === 1 ? 'Próxima semana' : range;
+  const sub = offset === 1 ? ` <small>· ${range}</small>` : '';
+  return `
+      <div class="week-box" data-week-swipe>
+        <div class="week-cap">
+          <span class="week-name" aria-live="polite">${name}${sub}</span>
+          <span class="week-arrows">
+            ${offset ? '<button class="week-today" data-action="week-move" data-step="0" aria-label="Voltar para esta semana">Hoje</button>' : ''}
+            <button class="week-arrow" data-action="week-move" data-step="-1" aria-label="Semana anterior" ${offset ? '' : 'disabled'}>${ico('left')}</button>
+            <button class="week-arrow" data-action="week-move" data-step="1" aria-label="Próxima semana" ${offset >= WEEK_MAX ? 'disabled' : ''}>${ico('right')}</button>
+          </span>
+        </div>
+        ${nav}
+      </div>`;
+}
+
+/** Troca a semana da faixa sem redesenhar a tela (só a faixa, com uma passagem curta). */
+function moveWeek(step) {
+  const next = step === 0 ? 0 : Math.min(WEEK_MAX, Math.max(0, (state.weekOffset || 0) + step));
+  if (next === (state.weekOffset || 0)) return;
+  const dir = next > (state.weekOffset || 0) ? 'next' : 'prev';
+  state.weekOffset = next;
+  const box = $('#view .week-box');
+  if (!box) return;
+  const now = today();
+  box.outerHTML = weekStrip(now, todayTasks(state.tasks, now).length > 0);
+  $('#view .week')?.classList.add(`slide-${dir}`);
 }
 
 function todayView() {
@@ -2690,6 +2737,9 @@ function settingsView(page) {
     <section class="panel">
       <span class="lbl">A semana começa no</span>
       ${segmented('Início da semana', 'set-week-start', [[0, 'Domingo'], [1, 'Segunda']], Number(state.settings.weekStart) === 1 ? 1 : 0)}
+      <span class="lbl" style="margin-top:14px">Faixa da semana em Hoje</span>
+      ${segmented('Faixa da semana em Hoje', 'set-week-strip', [['static', 'Estática'], ['dynamic', 'Dinâmica']], weekDynamic() ? 'dynamic' : 'static')}
+      <p class="help" style="margin:4px 0 14px">${weekDynamic() ? 'Deslize a faixa (ou use as setas) para ver as próximas semanas. Ela volta para esta semana ao sair de Hoje.' : 'Mostra só esta semana. Escolha Dinâmica para deslizar semana a semana.'}</p>
       ${switchRow('confirm-delete', 'Perguntar antes de excluir', 'Antes de mandar uma tarefa para a Lixeira', !!state.settings.confirmDelete)}
       <div class="sr" style="display:block"><span>Deslizar para a esquerda</span>
         <div style="margin-top:8px">${segmented('Deslizar para a esquerda', 'set-swipe-left', [['tomorrow', 'Adiar para amanhã'], ['trash', 'Mandar para a Lixeira']], swipeLeft())}</div></div>
@@ -2850,6 +2900,8 @@ function render() {
     note: () => noteView(route.id),
   };
   renderNav();
+  // A faixa da semana volta para a semana atual ao sair de Hoje.
+  if (route.name !== 'today') state.weekOffset = 0;
   // Nota aberta e sendo digitada: a tela fica (redesenhar tiraria o teclado e o cursor).
   const editor = $('#note-editor');
   const writing = route.name === 'note' && editor?.dataset.id === route.id && editor.contains(document.activeElement);
@@ -2887,9 +2939,9 @@ function paintChrome() {
 /** Próximos › Lista rolado até o dia tocado na faixa da semana (ou o primeiro depois dele). */
 function scrollToDay(date) {
   const heads = [...document.querySelectorAll('#view h2[data-day]')];
-  const target = heads.find((h) => h.dataset.day >= date);
-  if (target) target.scrollIntoView({ block: 'start' });
-  else if (heads.length) heads[heads.length - 1].scrollIntoView({ block: 'start' });
+  const head = heads.find((h) => h.dataset.day >= date) || heads[heads.length - 1];
+  // Rola a linha inteira do dia (bolinha + título), com a folga do scroll-margin-top.
+  (head?.closest('.ramo-day') || head)?.scrollIntoView({ block: 'start' });
 }
 
 /* ---------- Seleção de várias tarefas ---------- */
@@ -4762,6 +4814,11 @@ const clickActions = {
     await saveSettings({ weekStart: Number(el.dataset.value) });
     render();
   },
+  'set-week-strip': async (el) => {
+    await saveSettings({ weekStrip: el.dataset.value });
+    render();
+  },
+  'week-move': (el) => moveWeek(Number(el.dataset.step)),
   jump: (el) => {
     document.getElementById(el.dataset.target)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   },
@@ -5453,6 +5510,25 @@ document.addEventListener('contextmenu', (event) => {
   if (row) openTaskMenu(row.dataset.id);
   else openListMenu(listRow.dataset.id);
 });
+
+// Faixa da semana dinâmica: deslizar para a esquerda mostra a próxima semana; para a direita, volta.
+let weekSwipe = null;
+document.addEventListener('pointerdown', (event) => {
+  if (event.pointerType === 'mouse' || !event.target.closest('[data-week-swipe]')) return;
+  weekSwipe = { x: event.clientX, y: event.clientY, id: event.pointerId };
+});
+document.addEventListener('pointerup', (event) => {
+  if (!weekSwipe || event.pointerId !== weekSwipe.id) return;
+  const dx = event.clientX - weekSwipe.x;
+  const dy = event.clientY - weekSwipe.y;
+  weekSwipe = null;
+  if (Math.abs(dx) < 40 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+  // O dedo solto em cima de um dia não deve abrir Próximos.
+  suppressClick = true;
+  setTimeout(() => { suppressClick = false; }, 350);
+  moveWeek(dx < 0 ? 1 : -1);
+});
+document.addEventListener('pointercancel', () => { weekSwipe = null; });
 
 // Tocar nos botões de um toque não tira o foco do campo Anotar (o teclado do celular continua aberto).
 document.addEventListener('pointerdown', (event) => {
