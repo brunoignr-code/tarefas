@@ -558,6 +558,37 @@ window.fetch = prevFetch;
   check('v36: APK antigo (sem registro) não apaga o registro guardado', (await call('/alarms/status', {}, tokQ)).body.bridge?.calls === 3);
   const act36 = await call('/alarms/act', { taskId: 'pa', action: 'done', offset: OFFSET }, dev);
   check('v36: a resposta do botão do alarme também traz o que foi resolvido', Array.isArray(act36.body.resolved) && act36.body.resolved.some((r) => r.t === 'pa'));
+
+  // ---------- v47: o alarme acompanha a inscrição nova da mesma sessão (senão, lembrete em dobro) ----------
+  const epQ2 = 'https://fcm.googleapis.com/fcm/send/v47-nova';
+  const vence = async (id) => {
+    sqlite.run("INSERT OR REPLACE INTO push_queue (key, at, task_id, kind, title, body) VALUES (?, ?, ?, 'remind', 'Churu', 'b')", [`${id}|x|0`, Date.now() + 90000, id]);
+    await call('/alarms/list', { exact: true, notify: true }, dev);
+    sqlite.run('UPDATE push_queue SET sent_at = 1 WHERE sent_at IS NULL AND key <> ?', [`${id}|x|0`]);
+    sqlite.run('UPDATE push_queue SET at = ? WHERE key = ?', [Date.now() - 1000, `${id}|x|0`]);
+    pushed.length = 0;
+    await cron();
+  };
+  await call('/push/unsubscribe', { endpoint: epQ }, tokQ);
+  await call('/push/subscribe', { endpoint: epQ2, clear: true }, tokQ);
+  await vence('s1');
+  check('v47: avisos religados: o celular com alarme não recebe também o push', !to(epQ2));
+  check('v47: /push/due não repete o alarme na inscrição nova', (await call('/push/due', { endpoint: epQ2, clear: true })).body.items.every((i) => i.key !== 's1|x|0'));
+  check('v47: o outro aparelho continua recebendo', to(epP));
+  await call('/push/subscribe', { endpoint: epP, clear: true }, tokP);
+  await vence('s2');
+  check('v47: inscrição de outra sessão não leva o alarme deste celular', !to(epQ2) && to(epP));
+  // Alarmes ativados antes dos avisos: o pareamento vai sem inscrição.
+  const code47 = (await call('/alarms/pair', {}, tokQ)).body.code;
+  const dev47 = (await call('/alarms/claim', { code: code47, name: 'SM-A556E' })).body.token;
+  await call('/push/subscribe', { endpoint: epQ2, clear: true }, tokQ);
+  sqlite.run("INSERT OR REPLACE INTO push_queue (key, at, task_id, kind, title, body) VALUES ('s3|x|0', ?, 's3', 'remind', 'Churu', 'b')", [Date.now() + 90000]);
+  await call('/alarms/list', { exact: true, notify: true }, dev47);
+  sqlite.run("UPDATE push_queue SET at = ? WHERE key = 's3|x|0'", [Date.now() - 1000]);
+  pushed.length = 0;
+  await cron();
+  check('v47: alarmes ativados antes dos avisos também não duplicam', !to(epQ2) && to(epP));
+
   await call('/alarms/revoke', {}, tokQ);
   await Promise.all([tokP, tokQ, tokN].map((t) => call('/logout', {}, t)));
 }

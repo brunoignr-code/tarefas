@@ -1089,6 +1089,10 @@ async function pushSubscribe(request, env, current) {
   await env.DB.prepare(`INSERT INTO push_subs (id, endpoint, created_at, session_hash) VALUES (?, ?, ?, ?)
     ON CONFLICT (id) DO UPDATE SET session_hash = excluded.session_hash`)
     .bind(id, endpoint, Date.now(), current).run();
+  // v47: o alarme do Android acompanha a inscrição desta sessão. Ao desligar e religar os avisos (ou se
+  // o Chrome trocar a inscrição), ele ficava preso à antiga, e o mesmo lembrete vinha também por push.
+  await env.DB.prepare('UPDATE alarm_devices SET sub_id = ? WHERE session_hash = ? AND sub_id IS NOT ?')
+    .bind(id, current, id).run();
   // v34: o app novo avisa que o service worker dele entende o aviso de limpar.
   if (body.clear === true) await env.DB.prepare('UPDATE push_subs SET clear_ok = 1 WHERE id = ?').bind(id).run();
   return reply(request, { ok: true, devices: await deviceCount(env) });
