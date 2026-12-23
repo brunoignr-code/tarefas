@@ -74,7 +74,7 @@ Em Config. > Lembretes com o app fechado, marque "Receber neste aparelho" em cad
 
 ## Estado do projeto (23 de dezembro de 2026, v46)
 
-### Servidor v47 (preparado em 23 de dezembro; falta implantar)
+### Servidor v47 (implantado em 23 de dezembro, versão 13e571f4)
 
 O alarme do celular passa a acompanhar a inscrição de avisos da mesma sessão (`/push/subscribe` atualiza `alarm_devices.sub_id`). Antes, desligar e religar "Receber neste aparelho", ou ativar os alarmes antes dos avisos, trazia o mesmo lembrete em dobro. Só `server/worker.js` mudou: o app continua na v46, e a ligação se corrige sozinha quando o app abre.
 
