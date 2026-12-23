@@ -72,7 +72,17 @@ Em Config. > Lembretes com o app fechado, marque "Receber neste aparelho" em cad
 - Concluir, Adiar e Amanhã na notificação não abrem o app (desde a v15): o service worker registra no aparelho e avisa o servidor. Sem internet, a mudança sobe quando o app abrir.
 - Sem widget Android, Google Agenda, listas compartilhadas ou importação direta do To Do.
 
-## Estado do projeto (16 de dezembro de 2026, v45)
+## Estado do projeto (23 de dezembro de 2026, v46)
+
+### v46, 23 de dezembro: aviso para reativar os alarmes do celular
+
+Relato do usuário: depois de limpar os dados do Chrome e entrar de novo, o mesmo lembrete chegava duas vezes (pelo alarme do APK e pelo site). O APK continua com a chave ligada à sessão antiga, e o servidor não sabe que é o mesmo celular da inscrição nova.
+
+- Com o APK 1.4 ou mais novo, conta conectada e alarmes fora da sessão atual, Hoje e Config. mostram **Ative os alarmes deste celular**, com Ativar e Agora não (volta em 7 dias, sem esconder os outros avisos). Vem depois dos avisos de permissão e de "só avisa com o app aberto".
+- Quem tocar em **Desativar** nos alarmes não recebe o aviso.
+- Ao entrar ou sair da conta, o estado dos alarmes da sessão anterior é esquecido.
+- Só o app mudou: sem Worker nem APK novos.
+- **Testado** com servidor simulado numa origem local (375 px): ordem dos avisos, Ativar, some ao ativar, Desativar, Agora não; sem erros no console. Não testado no celular real.
 
 ### v45, 16 de dezembro: faixa da semana que desliza
 

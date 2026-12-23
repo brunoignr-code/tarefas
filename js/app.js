@@ -26,7 +26,7 @@ import {
 const INBOX = 'inbox';
 // Atualize junto com CACHE em sw.js a cada publicação.
 const APP_NAME = 'Minha lista de afazeres';
-const APP_VERSION = 'v45 · 16/12/2026';
+const APP_VERSION = 'v46 · 23/12/2026';
 const WEEKDAYS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 const WEEKDAYS_FULL = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
 const FREQ_LABELS = {
@@ -2183,34 +2183,38 @@ function driveWarning() {
 // lembrete, Hoje e Config. mostram por que este aparelho não vai avisar e o que fazer.
 const NOTIFY_SNOOZE_KEY = localKey('afazeres-aviso-notificacao');
 const NOTIFY_SNOOZE_DAYS = 7;
+// v46: o "Agora não" do aviso dos alarmes não esconde o de notificações bloqueadas.
+const notifySnoozeKey = (problem) => (problem === 'alarms' ? `${NOTIFY_SNOOZE_KEY}-alarmes` : NOTIFY_SNOOZE_KEY);
 
 const hasReminders = () => openTasks().some((task) => task.remindAt || (task.extraReminders || []).length);
 
-function notifySnoozed() {
-  if (state.notifyHidden) return true;
+function notifySnoozed(problem) {
+  if (state.notifyHidden?.[notifySnoozeKey(problem)]) return true;
   try {
-    return Number(localStorage.getItem(NOTIFY_SNOOZE_KEY) || 0) > Date.now();
+    return Number(localStorage.getItem(notifySnoozeKey(problem)) || 0) > Date.now();
   } catch {
     return false;
   }
 }
 
-/** O que impede este aparelho de avisar: 'denied', 'default', 'closed' (só com o app aberto) ou nada. */
+/** O que impede este aparelho de avisar direito: 'denied', 'default', 'closed' (só com o app aberto), 'alarms' (reativar) ou nada. */
 function notifyProblem() {
   if (!('Notification' in window) || !hasReminders()) return null;
   if (Notification.permission === 'denied') return 'denied';
   if (Notification.permission === 'default') return 'default';
   if (state.sync?.token && pushSupported() && !state.push?.enabled && !alarmsReady()) return 'closed';
+  if (alarmsUnlinked()) return 'alarms';
   return null;
 }
 
 function notifyWarning() {
   const problem = notifyProblem();
-  if (!problem || notifySnoozed()) return '';
+  if (!problem || notifySnoozed(problem)) return '';
   const text = {
     denied: ['Notificações bloqueadas neste aparelho', 'Os lembretes não vão tocar. Quem libera é o Android ou o navegador.', 'Como liberar', 'notify-help'],
     default: ['Notificações ainda não liberadas', 'Sem isso, os lembretes não tocam neste aparelho.', 'Liberar', 'notify-enable'],
     closed: ['Este aparelho só avisa com o app aberto', 'Com o app fechado ou o celular bloqueado, os lembretes não tocam aqui.', 'Ativar', 'notify-enable'],
+    alarms: ['Ative os alarmes deste celular', 'Depois de entrar de novo na conta, é preciso ativá-los outra vez. Até lá, o mesmo lembrete pode chegar duas vezes.', 'Ativar', 'alarms-pair'],
   }[problem];
   const [title, sub, label, action] = text;
   return `
@@ -2218,7 +2222,7 @@ function notifyWarning() {
       ${ico('bell')}<span class="grow"><b>${title}</b><small>${sub}</small></span>
       <div class="fit-box notify-actions"><div class="fit fit-pair">
         <button type="button" class="pill-btn small primary" data-action="${action}">${label}</button>
-        <button type="button" class="pill-btn small" data-action="notify-later">Agora não</button>
+        <button type="button" class="pill-btn small" data-action="notify-later" data-problem="${problem}">Agora não</button>
       </div></div>
     </section>`;
 }
@@ -2495,6 +2499,7 @@ async function loadPushLog() {
 const APK_KEY = localKey('afazeres-apk');
 const ALARMS_KEY = localKey('afazeres-alarmes');
 const ALARMS_APK = 14;
+const ALARMS_OFF_KEY = localKey('afazeres-alarmes-desligados'); // desligados de propósito, no botão Desativar
 
 function apkVersion() {
   try { return Number(localStorage.getItem(APK_KEY) || 0); } catch { return 0; }
@@ -2518,15 +2523,36 @@ function alarmsReady() {
   try { return localStorage.getItem(ALARMS_KEY) === 'ready'; } catch { return false; }
 }
 
+/**
+ * v46: o APK está instalado, mas os alarmes não estão ligados à sessão atual. Acontece ao limpar os
+ * dados do Chrome: o Android segue com a chave da sessão antiga, e o servidor manda também o push
+ * (lembrete em dobro). Só vale com a resposta do servidor; quem desativou de propósito não é avisado.
+ */
+function alarmsUnlinked() {
+  if (DEMO || !state.sync?.token || apkVersion() < ALARMS_APK || !state.alarms || state.alarms.active) return false;
+  try { return localStorage.getItem(ALARMS_OFF_KEY) !== '1'; } catch { return true; }
+}
+
+/** v46: a sessão mudou (entrou ou saiu): o estado dos alarmes era da outra. */
+function resetAlarms() {
+  state.alarms = null;
+  try { localStorage.setItem(ALARMS_KEY, ''); } catch { /* ok */ }
+  loadAlarms();
+}
+
 async function loadAlarms() {
   if (!state.sync?.token || !apkVersion() || !navigator.onLine) return;
   try {
-    const status = await callServer('/alarms/status', {}, state.sync.token);
+    const { token } = state.sync;
+    const status = await callServer('/alarms/status', {}, token);
+    if (state.sync?.token !== token) return; // A sessão mudou no meio.
+    const unlinked = alarmsUnlinked();
     const changed = JSON.stringify(status) !== JSON.stringify(state.alarms);
     state.alarms = status;
     try { localStorage.setItem(ALARMS_KEY, status.active && status.ready ? 'ready' : ''); } catch { /* ok */ }
+    if (status.active) try { localStorage.removeItem(ALARMS_OFF_KEY); } catch { /* ok */ }
     db.put('meta', { id: 'device', apk: apkVersion(), alarms: !!(status.active && status.ready) }).catch(() => {});
-    if (changed && currentRoute().name === 'settings') render();
+    if ((changed && currentRoute().name === 'settings') || unlinked !== alarmsUnlinked()) render();
   } catch { /* Servidor fora: fica o que estava. */ }
 }
 
@@ -2537,6 +2563,8 @@ async function pairAlarms() {
     const { code } = await callServer('/alarms/pair', { endpoint: subscription?.endpoint || null }, state.sync.token);
     const back = `${location.origin}${location.pathname}#settings/avisos`;
     state.alarmsPairing = Date.now();
+    // A tela do Android é transparente: a página pode não perceber a volta. Confere algumas vezes.
+    [5000, 12000, 30000].forEach((ms) => setTimeout(loadAlarms, ms));
     // Sem o APK 1.4 instalado, o Chrome volta para a tela de Avisos (browser_fallback_url).
     location.href = `intent://parear?c=${code}#Intent;scheme=afazeres;package=br.afazeres.app;S.browser_fallback_url=${encodeURIComponent(back)};end`;
   } catch (error) {
@@ -4605,6 +4633,7 @@ async function connectWith(getSession) {
     await Promise.all(previous[kind].filter((item) => !ids.has(item.id)).map((item) => db.remove(kind, item.id)));
   }
   await load();
+  resetAlarms();
   render();
   return showToast('Aparelho conectado.');
 }
@@ -4619,6 +4648,7 @@ async function logoutThisDevice() {
   state.showPasswordForm = false;
   await db.remove('meta', 'sync');
   await endSession(token).catch(() => {});
+  resetAlarms();
   render();
 }
 
@@ -4975,7 +5005,7 @@ const clickActions = {
   'alarms-revoke': async () => {
     try {
       state.alarms = await callServer('/alarms/revoke', {}, state.sync.token);
-      try { localStorage.setItem(ALARMS_KEY, ''); } catch { /* ok */ }
+      try { localStorage.setItem(ALARMS_KEY, ''); localStorage.setItem(ALARMS_OFF_KEY, '1'); } catch { /* ok */ }
       showToast('Alarmes deste celular desativados. Os avisos seguem pelo push.');
     } catch (error) {
       showToast(error.message);
@@ -4983,9 +5013,10 @@ const clickActions = {
     render();
   },
   'notify-help': () => openNotifyHelp(),
-  'notify-later': () => {
-    try { localStorage.setItem(NOTIFY_SNOOZE_KEY, String(Date.now() + NOTIFY_SNOOZE_DAYS * 86400000)); } catch { /* Sem armazenamento: some só até recarregar. */ }
-    state.notifyHidden = true;
+  'notify-later': (el) => {
+    const key = notifySnoozeKey(el.dataset.problem);
+    try { localStorage.setItem(key, String(Date.now() + NOTIFY_SNOOZE_DAYS * 86400000)); } catch { /* Sem armazenamento: some só até recarregar. */ }
+    state.notifyHidden = { ...state.notifyHidden, [key]: true };
     render();
     showToast(`Tudo bem. Volto a lembrar daqui a ${NOTIFY_SNOOZE_DAYS} dias.`);
   },
