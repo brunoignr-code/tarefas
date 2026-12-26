@@ -357,6 +357,9 @@ dialog::backdrop { background: var(--scrim); }
 .sheet-item.on > .i { color: var(--primary); }
 .sheet-item:disabled { color: var(--off); background: transparent; font-weight: 500; cursor: default; }
 .sheet-hint { color: var(--muted); font-weight: 600; font-size: .88rem; margin-left: auto; }
+/* v48: item com duas linhas (perfil de um aparelho). */
+.sheet-item .two { flex: 1; min-width: 0; padding: 9px 0; overflow-wrap: anywhere; }
+.sheet-item .two small { display: block; color: var(--muted); font-size: var(--t-sm); font-weight: 500; }
 .sheet-sep { height: 1px; background: var(--line); margin: 6px 0; }
 
 /* Formulários */

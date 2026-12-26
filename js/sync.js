@@ -29,7 +29,7 @@ async function post(path, payload, token) {
     throw new Error('Sem conexão com o servidor.');
   }
   const body = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(body.error || 'O servidor não respondeu como esperado.');
+  if (!response.ok) throw Object.assign(new Error(body.error || 'O servidor não respondeu como esperado.'), { status: response.status });
   return body;
 }
 

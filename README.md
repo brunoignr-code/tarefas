@@ -72,7 +72,22 @@ Em Config. > Lembretes com o app fechado, marque "Receber neste aparelho" em cad
 - Concluir, Adiar e Amanhã na notificação não abrem o app (desde a v15): o service worker registra no aparelho e avisa o servidor. Sem internet, a mudança sobe quando o app abrir.
 - Sem widget Android, Google Agenda, listas compartilhadas ou importação direta do To Do.
 
-## Estado do projeto (23 de dezembro de 2026, v46)
+## Estado do projeto (26 de dezembro de 2026, v48 pronta, ainda não publicada)
+
+### v48 (app e servidor): configurações de cada aparelho na conta
+
+Sprint 1 do `SPRINTS-SEM-CHROME.md`. Depois de limpar os dados do Chrome, entrar na conta traz as configurações de volta. **O servidor vai antes do app.**
+
+- **Perfil por aparelho:** as preferências de `PROFILE_FIELDS` (`js/profile.js`) vão para a conta depois de cada sincronização, só quando mudam (e uma vez por dia, para a data mostrar que o aparelho está em uso). Celular e notebook têm perfis separados. Não entram: `lastExport`, login, inscrição de avisos e chave dos alarmes. **Preferência nova em Config.: acrescentar em `PROFILE_FIELDS`.**
+- **Ao entrar na conta:** "Recuperar as configurações de qual aparelho?", com o nome (Galaxy A55 · Chrome), modo, cor, letra e data de cada perfil, e *Começar do zero*. Fechar sem escolher mantém o que está na tela; se o app fechar no meio, a pergunta volta. Dá para desfazer.
+- **Config. › Conta › Configurações deste aparelho:** quando foram salvas e *Recuperar de outro aparelho*.
+- **Mesmo aparelho ou cópia:** escolher um perfil com o nome deste aparelho continua nele, sem duplicar; o de outro aparelho é só copiado. O perfil pertence à sessão que gravou por último: se outro aparelho o tomar, este cria um novo.
+- **Servidor:** rotas `/profiles/save` e `/profiles/list`; uma linha por perfil na tabela `meta` (`profile:<id>`), no máximo 20. Sair da conta não apaga o perfil. Sem tabela nova.
+- **Backup do Drive:** campo `profiles`. Ao restaurar ou importar, o app oferece os perfis que não existem mais na conta. Apps antigos ignoram o campo.
+- **Servidor antigo:** o app segue funcionando e tenta de novo a cada hora ou ao reabrir. **Sem internet:** a mudança vale no aparelho e sobe quando a conexão voltar.
+- **Testado** numa origem local, com dados fictícios e três aparelhos simulados: 78 testes das regras e 156 do servidor; limpar tudo e entrar de novo, sair e entrar, sem internet, falha no meio da entrada, disputa de perfil, restaurar backup com e sem conta, demonstração, atualização da v46 para a v48 com o servidor antigo e depois o novo, e v46 com o servidor novo. **Não testado:** celular real, nome do modelo no celular, entrar com Google e o Drive de verdade.
+
+## Estado anterior (23 de dezembro de 2026, v46)
 
 ### Servidor v47 (implantado em 23 de dezembro, versão 13e571f4)
 

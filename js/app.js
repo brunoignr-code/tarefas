@@ -11,6 +11,9 @@ import {
 import {
   ACCENTS, CHROME, DEFAULT_ACCENT, DEFAULT_MODE, MODES, accentVars, normalizeAccent, normalizeMode, resolveMode,
 } from './theme.js';
+import {
+  applyProfile, cleanProfiles, deviceLabel, isCustomized, pickProfile, profileSummary,
+} from './profile.js';
 import { stamp, stampAll } from './sync-core.js';
 import {
   SNOOZE_MINUTES, blockedByDeadline, dateChanges, editFields, staleReminder,
@@ -26,7 +29,7 @@ import {
 const INBOX = 'inbox';
 // Atualize junto com CACHE em sw.js a cada publicação.
 const APP_NAME = 'Minha lista de afazeres';
-const APP_VERSION = 'v46 · 23/12/2026';
+const APP_VERSION = 'v48 · 26/12/2026';
 const WEEKDAYS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 const WEEKDAYS_FULL = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
 const FREQ_LABELS = {
@@ -189,7 +192,7 @@ const syncEngine = createSync({
     render();
     if (focusId) document.getElementById(focusId)?.focus();
   },
-  onSynced: () => { refreshPushSchedule(); closeResolvedNotifications(); },
+  onSynced: () => { refreshPushSchedule(); closeResolvedNotifications(); syncProfile(); },
   onConflict: (kind, local, merged) => keepNoteConflict(local, merged),
 });
 
@@ -283,6 +286,8 @@ async function forget(kind, id) {
 async function saveSettings(changes) {
   state.settings = { ...state.settings, ...changes };
   await db.put('meta', state.settings);
+  // v48: a preferência nova vai para o perfil deste aparelho na conta, depois da sincronização.
+  savedLocally();
 }
 
 const findTask = (id) => state.tasks.find((t) => t.id === id);
@@ -2102,7 +2107,204 @@ function syncPanel() {
       <div class="field" style="margin-top:8px"><label for="sync-new-2">Repita a nova senha</label><input id="sync-new-2" type="password" autocomplete="new-password"></div>
       <div class="actions" style="margin-top:10px"><button class="btn" data-action="sync-change-password">Salvar nova senha</button></div>` : ''}
     </section>
+    ${profilePanel()}
     ${googleAccountPanel()}`;
+}
+
+/* ---------- Configurações deste aparelho na conta (v48) ---------- */
+// Cada aparelho guarda na conta um perfil próprio: mudar a letra no celular não muda a do notebook.
+// O perfil só volta para um aparelho quando a pessoa escolhe, ao entrar ou em Config. › Conta.
+// Meta "profile": key (id do perfil), name, hash e sentAt (último envio), ask (falta perguntar ao
+// entrar), claim (tomar o perfil para a sessão atual) e drop (perfil trocado, para apagar).
+const PROFILE_REFRESH_MS = 24 * 3600000;
+const PROFILE_RETRY_MS = 3600000;
+let profileBusy = false; // entrando na conta ou com a pergunta na tela: nada é enviado
+let profileUploading = false;
+let profileRetryAt = 0; // servidor de antes da v48: tenta de novo depois
+
+async function saveProfileLocal(changes) {
+  state.profile = { key: newId(), ...state.profile, ...changes, id: 'profile' };
+  await db.put('meta', state.profile);
+}
+
+const currentProfile = () => pickProfile({ ...state.settings, textSize: textSize() });
+
+let deviceNamePromise;
+function deviceName() {
+  // O Chrome esconde o modelo do celular no User-Agent; só entrega quando o site pede.
+  deviceNamePromise ||= Promise.resolve(navigator.userAgentData?.getHighEntropyValues?.(['model']))
+    .catch(() => null).then((info) => deviceLabel(navigator.userAgent, info?.model || ''));
+  return deviceNamePromise;
+}
+
+/** Depois de cada sincronização: faz a pergunta que ficou pendente ou envia o que mudou. */
+function syncProfile() {
+  if (DEMO || !state.sync?.token || profileBusy || Date.now() < profileRetryAt) return;
+  if (state.profile?.ask) askProfile(); else uploadProfile();
+}
+
+async function uploadProfile() {
+  if (profileUploading) return;
+  profileUploading = true;
+  try {
+    const name = await deviceName();
+    // Repete se algo mudou durante o envio ou se o perfil agora é de outro aparelho.
+    for (let i = 0; i < 4; i += 1) {
+      if (!state.sync?.token || profileBusy || state.profile?.ask) return;
+      if (!state.profile) await saveProfileLocal({}); // eslint-disable-line no-await-in-loop
+      const { token } = state.sync;
+      const { key, claim, drop, sentAt } = state.profile;
+      const settings = currentProfile();
+      const hash = JSON.stringify([name, settings]);
+      // Sem mudança, reenvia uma vez por dia: a data mostra que o aparelho continua em uso.
+      if (hash === state.profile.hash && !claim && Math.abs(Date.now() - (sentAt || 0)) < PROFILE_REFRESH_MS) return;
+      const result = await callServer('/profiles/save', { id: key, name, settings, claim: !!claim, drop: drop || undefined }, token); // eslint-disable-line no-await-in-loop
+      if (state.sync?.token !== token) return;
+      if (state.profile.key !== key || state.profile.claim !== claim) continue; // eslint-disable-line no-continue
+      await saveProfileLocal(result.taken // eslint-disable-line no-await-in-loop
+        ? { key: newId(), hash: null, claim: false, drop: null }
+        : { name, hash, sentAt: Date.now(), claim: false, drop: null });
+      const line = $('#profile-status');
+      if (line) line.textContent = profileStatusText();
+    }
+  } catch (error) {
+    if (error.status === 404) profileRetryAt = Date.now() + PROFILE_RETRY_MS;
+    else console.warn('Configurações não enviadas', error);
+  } finally {
+    profileUploading = false;
+  }
+}
+
+/** Troca as preferências deste aparelho, com Desfazer. */
+async function useProfile(settings, message) {
+  const before = state.settings;
+  const put = async (next) => {
+    state.settings = next;
+    await db.put('meta', next);
+    applyTheme();
+    render();
+    savedLocally();
+  };
+  await put(applyProfile(before, settings));
+  showToast(message, () => put(before));
+}
+
+/**
+ * Pergunta de qual aparelho recuperar as configurações. Escolher um perfil com o nome deste aparelho
+ * continua nele (é o mesmo celular, depois de limpar os dados); o de outro aparelho é só copiado.
+ * Fechar sem escolher mantém o que está na tela.
+ */
+function openProfileSheet(profiles, { title, subtitle, reset = false, keep = false, adopt = false, name = '' }) {
+  profileBusy = true;
+  let finished = false;
+  const finish = async (action, closed = false) => {
+    if (finished) return;
+    finished = true;
+    if (!closed) $('#dialog').close();
+    try {
+      await action?.();
+      if (state.profile?.ask) await saveProfileLocal({ ask: false });
+    } finally {
+      profileBusy = false;
+      syncProfile();
+    }
+  };
+  const pick = (profile) => async () => {
+    if (adopt && profile.name === name && profile.id !== state.profile?.key) {
+      await saveProfileLocal({ key: profile.id, claim: true, hash: null, drop: state.profile?.key });
+    }
+    await useProfile(profile.settings, `Configurações recuperadas: ${profile.name}.`);
+  };
+  openSheet(title, [
+    ...profiles.map((profile) => [
+      `<span class="two">${escapeHtml(profile.name)}${profile.id === state.profile?.key ? ' <span class="chip-here">este aparelho</span>' : ''}<small>${escapeHtml(profileSummary(profile.settings))}</small><small>salvas ${escapeHtml(lastUseText(profile.at))}</small></span>`,
+      () => finish(pick(profile)),
+      { icon: /Galaxy|Android|iPhone|SM-|moto|Pixel/i.test(profile.name) ? 'phone' : 'laptop', html: true },
+    ]),
+    [null, null, { sep: true }],
+    keep && ['Manter como está agora', () => finish(), { icon: 'check' }],
+    reset && ['Começar do zero', () => finish(() => useProfile({}, 'Configurações de fábrica neste aparelho.')), { icon: 'undo' }],
+  ], subtitle);
+  $('#dialog').addEventListener('close', () => finish(null, true), { once: true });
+}
+
+/** Ao entrar na conta (ou pelo botão de Config. › Conta): busca os perfis e pergunta. */
+async function askProfile(manual = false) {
+  if (profileBusy || !state.sync?.token) return;
+  // Com outra janela aberta, a pergunta espera a próxima sincronização.
+  const occupied = () => $('#dialog').open || anotarOpen;
+  if (occupied()) return;
+  profileBusy = true;
+  let profiles;
+  let name;
+  try {
+    const { token } = state.sync;
+    name = await deviceName();
+    profiles = cleanProfiles((await callServer('/profiles/list', {}, token)).profiles);
+    if (state.sync?.token !== token || occupied()) {
+      profileBusy = false;
+      return;
+    }
+  } catch (error) {
+    profileBusy = false;
+    if (error.status === 404) {
+      // Servidor de antes da v48: não há o que recuperar.
+      profileRetryAt = Date.now() + PROFILE_RETRY_MS;
+      if (state.profile?.ask) await saveProfileLocal({ ask: false });
+      if (manual) showToast('O servidor ainda não guarda configurações.');
+    } else if (manual) showToast(error.message);
+    return;
+  }
+  if (manual) profiles = profiles.filter((profile) => profile.id !== state.profile?.key);
+  if (!profiles.length) {
+    if (state.profile?.ask) await saveProfileLocal({ ask: false });
+    profileBusy = false;
+    if (manual) showToast('Nenhum outro aparelho salvou configurações ainda.');
+    syncProfile();
+    return;
+  }
+  openProfileSheet(profiles, {
+    title: 'Recuperar as configurações de qual aparelho?',
+    subtitle: 'Valem só neste aparelho. Os outros continuam como estão.',
+    reset: true,
+    keep: manual || isCustomized(currentProfile()),
+    adopt: true,
+    name,
+  });
+}
+
+/** Backup com perfis que não existem mais na conta (ou sem conta): oferece recuperar um deles. */
+async function offerBackupProfiles(data) {
+  let profiles = cleanProfiles(data.profiles).filter((profile) => profile.id !== state.profile?.key);
+  if (!profiles.length || profileBusy) return;
+  if (state.sync?.token) {
+    try {
+      const saved = new Set((await callServer('/profiles/list', {}, state.sync.token)).profiles.map((profile) => profile.id));
+      profiles = profiles.filter((profile) => !saved.has(profile.id));
+    } catch {
+      return;
+    }
+  }
+  if (!profiles.length || profileBusy || $('#dialog').open) return;
+  openProfileSheet(profiles, {
+    title: 'Recuperar também as configurações?',
+    subtitle: 'O backup guarda as configurações destes aparelhos. A escolha vale só aqui.',
+    keep: true,
+  });
+}
+
+function profileStatusText() {
+  if (Date.now() < profileRetryAt) return 'O servidor ainda não guarda configurações: por enquanto, estão só aqui.';
+  if (!state.profile?.sentAt) return 'Ainda não salvas na conta.';
+  return `Salvas ${lastUseText(state.profile.sentAt)}, como ${state.profile.name}.`;
+}
+
+function profilePanel() {
+  return `<section class="panel"><h3>Configurações deste aparelho</h3>
+      <p>Tema, letra e preferências ficam na conta, separadas para cada aparelho.</p>
+      <p id="profile-status" role="status">${escapeHtml(profileStatusText())}</p>
+      <div class="actions"><button class="btn small" data-action="profile-recover">Recuperar de outro aparelho</button></div>
+    </section>`;
 }
 
 /* ---------- Conta Google e Google Drive ---------- */
@@ -4488,24 +4690,27 @@ async function importPayload(data, source) {
     return;
   }
   if (state.sync?.token) {
-    await mergeBackup(data, source);
+    if (await mergeBackup(data, source)) await offerBackupProfiles(data);
     return;
   }
   if (!confirm(`Substituir tudo o que está neste aparelho por ${data.tasks.length} tarefa(s) ${source}?`)) return;
   const settings = { ...state.settings, ...(data.settings || {}), id: 'settings' };
   const meta = [settings];
   if (state.push) meta.push({ ...state.push, hash: null });
+  if (state.profile) meta.push(state.profile);
   // Backup de antes da v41 não tem notas: as daqui ficam.
   await db.replaceAll({ lists: data.lists, tasks: data.tasks, log: data.log, notes: Array.isArray(data.notes) ? data.notes : state.notes, meta });
   await load();
   render();
   showToast('Dados importados.');
+  await offerBackupProfiles(data);
 }
 
 /**
  * Com conta: junta o backup ao que está na sincronização, sem apagar nada.
  * O que ainda existe fica como está (uma tarefa concluída depois do backup continua concluída).
  * O que não existe mais (excluído de vez) volta com um id novo, porque o servidor recusa ids apagados.
+ * Devolve false se a pessoa desistiu ou não deu para sincronizar.
  */
 async function mergeBackup(data, source) {
   // Primeiro traz o que mudou nos outros aparelhos, para não confundir "mais novo" com "sumiu".
@@ -4513,7 +4718,7 @@ async function mergeBackup(data, source) {
   await syncEngine.run();
   if (syncEngine.status.state !== 'ok') {
     showToast('Não deu para sincronizar antes de restaurar. Tente de novo com internet; nada foi alterado.');
-    return;
+    return false;
   }
   const strip = (item) => {
     const { _t, _dirty, notifiedFor, ...rest } = item;
@@ -4527,10 +4732,10 @@ async function mergeBackup(data, source) {
   const kept = data.tasks.length - tasks.length;
   if (!lists.length && !tasks.length && !log.length && !notes.length) {
     showToast(`Nada a restaurar: as ${data.tasks.length} tarefas ${source} já estão aqui.`);
-    return;
+    return true;
   }
   const parts = [`${tasks.length} tarefa(s)`, lists.length && `${lists.length} lista(s)`, notes.length && `${notes.length} nota(s)`, log.length && `${log.length} registro(s) de repetição`].filter(Boolean).join(', ');
-  if (!confirm(`Restaurar ${source}: voltam ${parts} que não existem mais aqui. As ${kept} tarefa(s) que já existem ficam como estão. Nada é apagado.`)) return;
+  if (!confirm(`Restaurar ${source}: voltam ${parts} que não existem mais aqui. As ${kept} tarefa(s) que já existem ficam como estão. Nada é apagado.`)) return false;
 
   const now = Date.now();
   const listIds = {};
@@ -4554,6 +4759,7 @@ async function mergeBackup(data, source) {
   render();
   savedLocally();
   showToast(`Restaurado: voltaram ${parts}.`);
+  return true;
 }
 
 /* ---------- Sincronização ---------- */
@@ -4579,6 +4785,7 @@ async function registerAccount() {
   state.log = state.log.map((item) => stampAll(item, now));
   state.notes = state.notes.map((item) => stampAll(item, now));
   await Promise.all(['tasks', 'lists', 'log', 'notes'].flatMap((kind) => state[kind].map((item) => db.put(kind, item))));
+  await saveProfileLocal({ ask: false, claim: true, hash: null });
   state.sync = { ...session, since: 0, tombstones: [] };
   await db.put('meta', { ...state.sync, id: 'sync' });
   render();
@@ -4610,12 +4817,17 @@ async function connectWith(getSession) {
     return showToast(error.message);
   }
   const previous = { lists: state.lists, tasks: state.tasks, log: state.log, notes: state.notes };
+  const previousProfile = state.profile;
+  // v48: a pergunta fica gravada; se o app fechar no meio, ela volta ao abrir.
+  await saveProfileLocal({ ask: true, claim: true, hash: null });
+  profileBusy = true;
   state.lists = [];
   state.tasks = [];
   state.log = [];
   state.notes = [];
   state.sync = { ...session, since: 0, tombstones: [] };
   await syncEngine.run();
+  profileBusy = false;
   if (syncEngine.status.state !== 'ok') {
     // Sem conexão no meio do caminho: nada local é perdido.
     await endSession(session.token).catch(() => {});
@@ -4624,7 +4836,8 @@ async function connectWith(getSession) {
     state.log = previous.log;
     state.notes = previous.notes;
     state.sync = null;
-    await db.replaceAll({ lists: state.lists, tasks: state.tasks, log: state.log, notes: state.notes, meta: [state.settings] });
+    state.profile = previousProfile;
+    await db.replaceAll({ lists: state.lists, tasks: state.tasks, log: state.log, notes: state.notes, meta: [state.settings, previousProfile].filter(Boolean) });
     render();
     return showToast(syncEngine.status.message || 'Não foi possível conectar.');
   }
@@ -4635,7 +4848,8 @@ async function connectWith(getSession) {
   await load();
   resetAlarms();
   render();
-  return showToast('Aparelho conectado.');
+  showToast('Aparelho conectado.');
+  return askProfile();
 }
 
 async function logoutThisDevice() {
@@ -4978,6 +5192,7 @@ const clickActions = {
   'sync-register': registerAccount,
   'sync-login': loginThisDevice,
   'sync-logout': logoutThisDevice,
+  'profile-recover': () => askProfile(true),
   'sync-change-password': saveNewPassword,
   'sync-toggle-password': () => {
     state.showPasswordForm = !state.showPasswordForm;
@@ -5657,6 +5872,7 @@ async function load() {
   // Na demonstração não existe conta: sem sessão, nada sincroniza nem chama o servidor.
   state.sync = sync?.token && !DEMO ? sync : null;
   state.push = meta.find((item) => item.id === 'push') || null;
+  state.profile = meta.find((item) => item.id === 'profile') || null;
   // v14: um tema só. Diamante vira a Folha escura; Marca-texto e os outros, a Folha clara.
   if (!MODES.some(([id]) => id === state.settings.mode)) {
     await saveSettings({ mode: normalizeMode(state.settings.mode, state.settings.theme), accent: normalizeAccent(state.settings.accent) });

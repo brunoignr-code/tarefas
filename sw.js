@@ -640,7 +640,7 @@ const { notificationAction } = SW_RULES['actions-core'];
 const { merge, stamp, toWire } = SW_RULES['sync-core'];
 const { buildSchedule, normalizePushSettings } = SW_RULES['push-core'];
 const { activeReminder } = SW_RULES.rules;
-const CACHE = 'tarefas-v46';
+const CACHE = 'tarefas-v48';
 const APP_NAME = 'Minha lista de afazeres';
 const SYNC_URL = 'https://tarefas-sync.brunoignr-code.workers.dev';
 const FILES = [
@@ -655,6 +655,7 @@ const FILES = [
   'js/demo.js',
   'js/rules.js',
   'js/theme.js',
+  'js/profile.js',
   'js/sync-core.js',
   'js/actions-core.js',
   'js/google.js',

@@ -911,6 +911,56 @@ async function sync(request, env) {
   });
 }
 
+/* ---------- Configurações de cada aparelho (v48) ---------- */
+// Cada aparelho guarda na conta um perfil próprio com as preferências dele (tema, letra, telas).
+// Ficam na tabela meta, uma linha por perfil ("profile:<id>"), e continuam lá quando o aparelho sai:
+// é o que permite recuperar as configurações ao entrar de novo.
+const PROFILE_KEY = 'profile:';
+const MAX_PROFILES = 20;
+const validProfileId = (id) => typeof id === 'string' && /^[0-9a-f-]{36}$/.test(id);
+
+/** Só preferências simples (texto curto, número, sim ou não). Devolve null se o pedido for inválido. */
+function cleanProfileSettings(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
+  const entries = Object.entries(input);
+  const simple = (value) => typeof value === 'boolean' || Number.isFinite(value) || (typeof value === 'string' && value.length <= 100);
+  if (entries.length > 40 || !entries.every(([key, value]) => /^[a-zA-Z]{1,40}$/.test(key) && simple(value))) return null;
+  return Object.fromEntries(entries);
+}
+
+async function readProfiles(env) {
+  const { results } = await env.DB.prepare("SELECT key, value FROM meta WHERE key LIKE 'profile:%'").all();
+  return results.map((row) => ({ id: row.key.slice(PROFILE_KEY.length), ...JSON.parse(row.value) }))
+    .sort((a, b) => b.at - a.at);
+}
+const dropProfile = (env, id) => env.DB.prepare('DELETE FROM meta WHERE key = ?').bind(PROFILE_KEY + id).run();
+const publicProfile = ({ id, name, settings, at }) => ({ id, name, settings, at });
+
+/**
+ * Grava o perfil deste aparelho. O perfil pertence à sessão que o gravou por último: outra sessão só
+ * grava nele ao entrar na conta e escolhê-lo (claim). O aparelho que perdeu o perfil recebe `taken`
+ * e passa a usar um novo, então dois aparelhos nunca ficam gravando por cima um do outro.
+ */
+async function profilesSave(request, env, current) {
+  const { id, name, settings: input, claim, drop } = await request.json();
+  const settings = cleanProfileSettings(input);
+  if (!validProfileId(id) || !settings) return reply(request, { error: 'Configurações inválidas.' }, 400);
+  const session = sessionId(current);
+  const existing = await readMeta(env, PROFILE_KEY + id);
+  if (existing && existing.session !== session && claim !== true) return reply(request, { taken: true });
+  const at = Date.now();
+  const label = (typeof name === 'string' && name.trim().slice(0, 60)) || deviceName(request);
+  await writeMeta(env, PROFILE_KEY + id, { name: label, settings, at, session }).run();
+  // O aparelho trocou de perfil: o anterior dele não fica sobrando na lista.
+  if (validProfileId(drop) && drop !== id && (await readMeta(env, PROFILE_KEY + drop))?.session === session) await dropProfile(env, drop);
+  for (const old of (await readProfiles(env)).slice(MAX_PROFILES)) await dropProfile(env, old.id);
+  return reply(request, { ok: true, at });
+}
+
+async function profilesList(request, env) {
+  return reply(request, { profiles: (await readProfiles(env)).map(publicProfile) });
+}
+
 /* ---------- Avisos com o app fechado (Web Push) ---------- */
 // O push vai sem conteúdo: não há criptografia por mensagem, só a assinatura VAPID, que fica guardada
 // por 12 horas. Ao receber, o aparelho busca em /push/due o que mostrar. Assim o envio gasta quase
@@ -1575,6 +1625,8 @@ async function backupPayload(env) {
     const { _t, ...data } = JSON.parse(row.data);
     if (payload[row.kind]) payload[row.kind].push({ ...data, id: row.id });
   });
+  // v48: as configurações de cada aparelho. Apps mais antigos ignoram este campo ao restaurar.
+  payload.profiles = (await readProfiles(env)).map(publicProfile);
   return payload;
 }
 
@@ -1739,6 +1791,8 @@ export default {
         '/drive/list': driveList,
         '/drive/file': driveFile,
         '/drive/disconnect': driveDisconnect,
+        '/profiles/save': profilesSave,
+        '/profiles/list': profilesList,
         '/sessions/list': sessionsList,
         '/sessions/revoke': sessionsRevoke,
         '/sessions/revoke-others': sessionsRevokeOthers,

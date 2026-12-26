@@ -274,12 +274,40 @@ const otherPair = await crypto.subtle.generateKey({ name: 'RSASSA-PKCS1-v1_5', m
 check('Google: assinatura falsa é recusada', (await call('/google/login', { credential: await idToken({}, otherPair.privateKey) })).status === 401);
 check('Google: lixo no lugar do token é recusado', (await call('/google/login', { credential: 'a.b.c' })).status === 401);
 
+// ---------- v48: configurações de cada aparelho ----------
+const pid = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+const phoneTok = (await call('/login', { login: 'teste-descartavel', proof })).body.token;
+const profiles = async (t = token) => (await call('/profiles/list', {}, t)).body.profiles;
+const saveProfile = (id, name, settings, t = token, extra = {}) => call('/profiles/save', { id: pid(id), name, settings, ...extra }, t);
+check('v48: sem sessão, perfis recusados', (await call('/profiles/list', {})).status === 401 && (await saveProfile(1, 'x', {}, null)).status === 401);
+check('v48: conta sem perfis devolve lista vazia', (await profiles()).length === 0);
+await saveProfile(1, 'Notebook', { mode: 'light', textSize: 5 });
+await saveProfile(2, 'Galaxy A55', { mode: 'dark', textSize: 8 }, phoneTok);
+const both = await profiles();
+check('v48: cada aparelho tem o seu perfil', both.length === 2 && both.find((p) => p.name === 'Notebook').settings.textSize === 5 && both.find((p) => p.name === 'Galaxy A55').settings.textSize === 8);
+check('v48: a lista não mostra a sessão dona do perfil', both.every((p) => Object.keys(p).sort().join() === 'at,id,name,settings'));
+check('v48: perfil inválido recusado', (await call('/profiles/save', { id: 'x', settings: {} }, token)).status === 400
+  && (await saveProfile(3, 'x', { mode: { a: 1 } })).status === 400 && (await saveProfile(3, 'x', { mode: 'a'.repeat(101) })).status === 400 && (await saveProfile(3, 'x', null)).status === 400);
+check('v48: outro aparelho não grava por cima do perfil', (await saveProfile(2, 'Intruso', { textSize: 1 })).body.taken === true && (await profiles()).find((p) => p.id === pid(2)).settings.textSize === 8);
+await call('/logout', {}, phoneTok);
+check('v48: sair da conta não apaga o perfil', (await profiles()).length === 2);
+const phoneTok2 = (await call('/login', { login: 'teste-descartavel', proof })).body.token;
+await saveProfile(4, 'Galaxy A55', { textSize: 5 }, phoneTok2);
+await saveProfile(2, 'Galaxy A55', { mode: 'dark', textSize: 9 }, phoneTok2, { claim: true, drop: pid(4) });
+check('v48: ao voltar, o celular retoma o perfil e o provisório some', (await profiles()).length === 2 && (await profiles()).find((p) => p.id === pid(2)).settings.textSize === 9);
+await saveProfile(2, 'Galaxy A55', { mode: 'dark', textSize: 9 }, phoneTok2, { drop: pid(1) });
+check('v48: não dá para apagar o perfil de outro aparelho', (await profiles()).some((p) => p.id === pid(1)));
 const connect = await call('/drive/connect', { code: 'codigo' }, token);
 check('Drive: conectar troca o código e já faz o primeiro backup', connect.status === 200 && connect.body.backup?.counts?.tasks === 1, JSON.stringify(connect.body));
 const backups = [...driveFiles.values()].filter((f) => f.name.startsWith('afazeres-backup-'));
 const saved = backups[0] && JSON.parse(backups[0].content);
 check('Drive: backup tem o formato do Exportar, sem apagadas e sem marcas internas', saved?.app === 'tarefas' && saved.tasks.length === 1 && saved.tasks[0].id === 'g1' && !('_t' in saved.tasks[0]) && saved.lists.length === 1);
 check('v41: o backup do Drive leva as notas', saved?.notes?.length === 1 && saved.notes[0].text === 'Ideia solta' && !('_t' in saved.notes[0]));
+check('v48: o backup do Drive leva os perfis, sem dados de sessão', saved?.profiles?.length === 2 && saved.profiles.some((p) => p.name === 'Galaxy A55' && p.settings.textSize === 9) && !JSON.stringify(saved.profiles).includes('session'));
+for (let i = 100; i < 125; i += 1) await saveProfile(i, `Extra ${i}`, {});
+check('v48: guarda no máximo 20 perfis', (await profiles()).length === 20);
+sqlite.run("DELETE FROM meta WHERE key LIKE 'profile:%'");
+await call('/logout', {}, phoneTok2);
 check('Drive: pasta própria criada uma vez', [...driveFiles.values()].filter((f) => f.folder).length === 1);
 await call('/drive/backup', {}, token);
 check('Drive: segundo backup no mesmo dia substitui o arquivo', [...driveFiles.values()].filter((f) => f.name.startsWith('afazeres-backup-')).length === 1);

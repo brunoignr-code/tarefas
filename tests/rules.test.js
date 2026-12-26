@@ -13,6 +13,9 @@ import { alreadyNotified, buildSchedule, parsePushKey, pushKey } from '../js/pus
 import { dateChanges, editFields, notificationAction, staleReminder } from '../js/actions-core.js';
 import { demoData } from '../js/demo.js';
 import { createSync } from '../js/sync.js';
+import {
+  applyProfile, cleanProfiles, deviceLabel, isCustomized, pickProfile, profileSummary,
+} from '../js/profile.js';
 
 const results = [];
 const eq = (actual, expected) => {
@@ -683,6 +686,31 @@ await testAsync('v41: sem edição nova aqui, a nota só se atualiza (sem cópia
   s.state.notes.push({ ...dirtyNote('antiga', 1000), _dirty: false });
   await s.run();
   eq([s.conflicts.length, s.state.notes[0].text], [0, 'nova']);
+});
+
+// ---------- v48: perfil do aparelho ----------
+test('v48: só preferências vão para o perfil, sem dados internos nem valores estragados', () => {
+  eq(pickProfile({ id: 'settings', lastExport: '2026-12-01', token: 'x', theme: 'diamante', mode: 'dark', accent: 'inventada', textSize: 7, weekStart: 1, confirmDelete: 'sim', defaultRemindTime: '99:99' }),
+    { mode: 'dark', textSize: 7, weekStart: 1 });
+});
+test('v48: recuperar troca as preferências, volta o que falta ao padrão e mantém o último backup', () => {
+  eq(applyProfile({ id: 'settings', lastExport: 'L', mode: 'light', accent: 'azul', fontSize: 5, swipeLeft: 'trash' }, { mode: 'dark', textSize: 8 }),
+    { id: 'settings', lastExport: 'L', mode: 'dark', accent: 'folha', textSize: 8 });
+});
+test('v48: começar do zero deixa tudo no padrão', () => {
+  eq(isCustomized(applyProfile({ id: 'settings', mode: 'dark', textSize: 9 }, {})), false);
+  eq([isCustomized({ mode: 'light', accent: 'folha', textSize: 5 }), isCustomized({ weekStrip: 'dynamic' })], [false, true]);
+});
+test('v48: resumo e nomes dos aparelhos', () => {
+  eq(profileSummary({ mode: 'dark', accent: 'azul', textSize: 7 }), 'Escuro · Azul · letra 7');
+  eq(profileSummary({}), 'Claro · Folha · letra 5');
+  const android = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36';
+  eq([deviceLabel(android, 'SM-A556E'), deviceLabel(android, 'SM-A176B'), deviceLabel(android, 'Pixel 9'), deviceLabel(android)],
+    ['Galaxy A55 · Chrome', 'Galaxy A17 · Chrome', 'Pixel 9 · Chrome', 'Android · Chrome']);
+});
+test('v48: perfis estragados num backup são ignorados', () => {
+  eq(cleanProfiles([null, 3, { id: 'a' }, { id: 'b', settings: { mode: 'dark', x: 1 } }]), [{ id: 'b', name: 'Aparelho', settings: { mode: 'dark' }, at: 0 }]);
+  eq([cleanProfiles(undefined), cleanProfiles('x')], [[], []]);
 });
 
 const failed = results.filter((r) => !r.ok);
