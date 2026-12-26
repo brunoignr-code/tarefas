@@ -34,7 +34,7 @@ import {
 const INBOX = 'inbox';
 // Atualize junto com CACHE em sw.js a cada publicação.
 const APP_NAME = 'Minha lista de afazeres';
-const APP_VERSION = 'v49 · 26/12/2026';
+const APP_VERSION = 'v50 · 26/12/2026';
 const WEEKDAYS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 const WEEKDAYS_FULL = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
 const FREQ_LABELS = {
@@ -2433,14 +2433,17 @@ function notifySnoozed(problem) {
   }
 }
 
-/** O que impede este aparelho de avisar direito: 'denied', 'default', 'closed' (só com o app aberto), 'alarms' (reativar) ou nada. */
+/** O que impede este aparelho de avisar direito: 'denied', 'default', 'closed' (só com o app aberto), 'alarms' (reativar), 'native' e 'exact' (alarmes do app de tela própria) ou nada. */
 function notifyProblem() {
   const permission = notificationState();
   if (permission === 'unsupported' || !hasReminders()) return null;
   if (permission === 'denied') return 'denied';
   if (NATIVE && state.sync?.token) {
     // Aqui só os alarmes tocam com o app fechado. Ativar também pede a permissão, se faltar.
-    return state.alarms && !alarmsReady() ? 'native' : null;
+    // v50: o que o próprio celular conta vale na hora; o do servidor, da última vez que ele buscou a agenda.
+    if (device.alarms === null) return state.alarms && !alarmsReady() ? 'native' : null;
+    if (!device.alarms || (state.alarms && !state.alarms.active)) return 'native';
+    return device.exact === false ? 'exact' : null;
   }
   if (permission === 'default') return 'default';
   if (state.sync?.token && pushSupported() && !state.push?.enabled && !alarmsReady()) return 'closed';
@@ -2456,6 +2459,7 @@ function notifyWarning() {
     default: ['Notificações ainda não liberadas', 'Sem isso, os lembretes não tocam neste aparelho.', 'Liberar', 'notify-enable'],
     closed: ['Este aparelho só avisa com o app aberto', 'Com o app fechado ou o celular bloqueado, os lembretes não tocam aqui.', 'Ativar', 'notify-enable'],
     native: ['Ative os alarmes deste celular', 'Sem eles, os lembretes só tocam com o app aberto.', 'Ativar', 'alarms-pair'],
+    exact: ['Falta liberar “Alarmes e lembretes”', 'Sem essa permissão do Android, os lembretes podem atrasar.', 'Liberar', 'alarms-exact'],
     alarms: ['Ative os alarmes deste celular', 'Depois de entrar de novo na conta, é preciso ativá-los outra vez. Até lá, o mesmo lembrete pode chegar duas vezes.', 'Ativar', 'alarms-pair'],
   }[problem];
   const [title, sub, label, action] = text;
@@ -2831,9 +2835,10 @@ async function pairAlarms() {
   }
 }
 
-// O app de tela própria não recebe push: o que muda em outro aparelho chega na próxima busca da agenda.
-const NATIVE_ALARMS_HELP = NATIVE
-  ? '<p class="help">O que você muda aqui vale na hora. O que muda em outro aparelho chega em cerca de 15 minutos, ou ao abrir o app.</p>' : '';
+// O app de tela própria não recebe o push do site. Com a reserva (Firebase, v50), o servidor avisa o
+// Android; sem ela, o que muda em outro aparelho chega na próxima busca da agenda.
+const nativeAlarmsHelp = (push) => `<p class="help">O que você muda aqui vale na hora. O que muda em outro aparelho chega ${
+  push ? 'em instantes, com internet' : 'em cerca de 15 minutos, ou ao abrir o app'}.</p>`;
 
 function alarmsPanel() {
   const version = apkVersion();
@@ -2861,7 +2866,7 @@ function alarmsPanel() {
     <section class="panel">${head}
       <p><b>${status.ready ? 'Ativos' : 'Ativados, mas o Android não deixou'}</b> neste celular (${escapeHtml(status.name || 'Android')}) · ${escapeHtml(seen)}.</p>
       ${status.ready
-    ? NATIVE_ALARMS_HELP || '<p class="help">Os avisos já agendados aqui não vêm de novo pelo push; os que chegam de outro aparelho entre uma atualização e outra continuam vindo por push.</p>'
+    ? NATIVE ? nativeAlarmsHelp(status.push) : '<p class="help">Os avisos já agendados aqui não vêm de novo pelo push; os que chegam de outro aparelho entre uma atualização e outra continuam vindo por push.</p>'
     : `<p class="help">Libere as notificações do Afazeres (e “Alarmes e lembretes”, se aparecer) nas configurações do Android e toque em Ativar de novo.${NATIVE ? '' : ' Enquanto isso, os avisos seguem pelo push.'}</p>`}
       ${bridgeLine}
       <div class="fit-box"><div class="fit fit-pair">
@@ -5306,6 +5311,7 @@ const clickActions = {
   },
   'notify-enable': () => enableNotifications(),
   'alarms-pair': () => pairAlarms(),
+  'alarms-exact': () => tell('exact'),
   'alarms-revoke': async () => {
     try {
       state.alarms = await callServer('/alarms/revoke', {}, state.sync.token);
@@ -6045,7 +6051,12 @@ function whenDialogCloses(action) {
 }
 
 if (NATIVE) {
-  listen('info', () => { applyTheme(); render(); });
+  listen('info', () => {
+    applyTheme();
+    render();
+    // Permissão mudada no Android: ele conta ao servidor, e o painel se acerta em seguida.
+    if (state.sync?.token) setTimeout(loadAlarms, 3000);
+  });
   listen('back', ({ id }) => tell('back', { id, handled: closeTopDialog() }));
   listen('open', ({ hash }) => { location.hash = hash; });
   listen('new', () => whenDialogCloses(() => openAnotar()));

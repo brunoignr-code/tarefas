@@ -39,7 +39,7 @@ public class AlarmReceiver extends BroadcastReceiver {
                         // Sem internet ou servidor lento: tenta de novo; sem resposta, toca.
                     }
                 }
-                if (valid) Alarms.show(app, item);
+                if (valid) Alarms.showOnce(app, item);
                 else Alarms.markShown(app, item.optString("key"));
             } catch (Exception e) {
                 android.util.Log.w(Alarms.TAG, "Alarme não mostrado", e);

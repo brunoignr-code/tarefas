@@ -30,7 +30,7 @@ A hospedagem guarda só o código. As tarefas ficam no aparelho.
 
 ### App Android (APK, desde 9/11)
 
-> **Afazeres Teste (sprint 2 de `SPRINTS-SEM-CHROME.md`):** segundo app (`br.afazeres.teste`), instalado ao lado do atual, com o site em uma WebView própria (`TelaActivity`). Precisa do site na v49 ou mais nova. Conversa com o site por mensagens no objeto `AfazeresAndroid`, que só o endereço do site recebe; links de fora abrem no navegador. Limites até o sprint 3: não há push, então o que muda em outro aparelho chega em cerca de 15 minutos ou ao abrir o app; e um lembrete criado sem internet só vira alarme depois de sincronizar (com o app aberto, ele avisa assim mesmo). O resto desta seção é sobre o app atual.
+> **Afazeres Teste (sprint 2 de `SPRINTS-SEM-CHROME.md`):** segundo app (`br.afazeres.teste`), instalado ao lado do atual, com o site em uma WebView própria (`TelaActivity`). Precisa do site na v49 ou mais nova. Conversa com o site por mensagens no objeto `AfazeresAndroid`, que só o endereço do site recebe; links de fora abrem no navegador. A partir do APK de teste 2 (v50), o Firebase serve de reserva dos alarmes; sem ele, o que muda em outro aparelho chega em cerca de 15 minutos ou ao abrir o app. Um lembrete criado sem internet só vira alarme depois de sincronizar (com o app aberto, ele avisa assim mesmo). O resto desta seção é sobre o app atual.
 
 A pasta `android/` gera um APK do tipo TWA (Trusted Web Activity): ele abre o endereço publicado dentro do Chrome, em tela cheia, com ícone, nome e notificações próprios. O conteúdo continua vindo do GitHub Pages, então **cada publicação chega ao celular sozinha, sem reinstalar**. Só é preciso instalar um APK novo quando mudar algo em `android/` (ícone, atalhos, versão).
 
@@ -74,7 +74,21 @@ Em Config. > Lembretes com o app fechado, marque "Receber neste aparelho" em cad
 - Concluir, Adiar e Amanhã na notificação não abrem o app (desde a v15): o service worker registra no aparelho e avisa o servidor. Sem internet, a mudança sobe quando o app abrir.
 - Sem widget Android, Google Agenda, listas compartilhadas ou importação direta do To Do.
 
-## Estado do projeto (26 de dezembro de 2026, v49)
+## Estado do projeto (26 de dezembro de 2026, v50)
+
+### v50 (app, servidor e "Afazeres Teste" 2): reserva dos alarmes pelo Firebase
+
+Servidor implantado em 26/12 (versão b8442fe7; anterior e92a194a), antes do app; código, banco D1, segredos e cron conferidos. App publicado em seguida. Testado só no PC, com um celular e um Firebase simulados.
+
+- O alarme do Android continua sendo o principal. O servidor manda ao celular um sinal vazio, sem título nem texto, e o app busca a agenda em `/alarms/list`. O texto do lembrete vem só do servidor.
+- Dois motivos para o sinal: a agenda dos próximos 3 dias mudou em outro aparelho (na hora; edições seguidas saem no minuto seguinte), ou venceu um lembrete que o celular não confirmou como agendado.
+- Sem dobro: o app confirma em `/alarms/covered` o que virou alarme, e cada aviso tem uma chave que só aparece uma vez no celular (`showOnce`), venha do alarme, da reserva ou do site.
+- Urgente só para o que toca em até 1 hora ou ficou sem alarme. O resto pode esperar o celular acordar, porque o Android rebaixa quem usa urgência sem mostrar nada.
+- O código do celular (Firebase Installation ID) fica na tabela nova `alarm_push`, preso à sessão: sair, desativar ou ativar de novo apaga.
+- O servidor usa a conta de serviço do segredo `FIREBASE_SERVICE_ACCOUNT`. Sem o segredo, com ele errado ou com o Firebase fora do ar, tudo funciona como na v49.
+- O `google-services.json` fica em `C:\Python - local\chaves-android`, fora do repositório. Sem ele, o APK compila sem a reserva. Só o app "proprio" leva o Firebase.
+- Em Hoje, o app avisa quando os alarmes estão desligados ou falta a permissão "Alarmes e lembretes".
+- O site e o APK 1.6 continuam recebendo os avisos como antes.
 
 ### v49 (só app) e "Afazeres Teste": o site fora do Chrome
 

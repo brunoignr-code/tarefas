@@ -737,6 +737,7 @@ async function dropSessions(env, where, ...args) {
   await env.DB.batch([
     env.DB.prepare(`DELETE FROM push_subs WHERE session_hash IN (${ofSessions})`).bind(...args),
     env.DB.prepare(`DELETE FROM alarm_covered WHERE device_id IN (SELECT id FROM alarm_devices WHERE session_hash IN (${ofSessions}))`).bind(...args),
+    env.DB.prepare(`DELETE FROM alarm_push WHERE device_id IN (SELECT id FROM alarm_devices WHERE session_hash IN (${ofSessions}))`).bind(...args),
     env.DB.prepare(`DELETE FROM alarm_devices WHERE session_hash IN (${ofSessions})`).bind(...args),
     env.DB.prepare(`DELETE FROM sessions WHERE ${where}`).bind(...args),
   ]);
@@ -990,6 +991,10 @@ const ensureTables = (env) => {
     env.DB.prepare(`CREATE TABLE IF NOT EXISTS alarm_devices (id TEXT PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE,
       session_hash TEXT NOT NULL, sub_id TEXT, name TEXT, created_at INTEGER NOT NULL, last_seen INTEGER, ready INTEGER NOT NULL DEFAULT 0)`),
     env.DB.prepare('CREATE TABLE IF NOT EXISTS alarm_covered (device_id TEXT NOT NULL, key TEXT NOT NULL, PRIMARY KEY (device_id, key))'),
+    // v50: app de tela própria. Uma linha por celular com alarmes: o código dele no Firebase, as permissões
+    // do Android e o sinal por enviar (wake: 0 nada, 1 a agenda mudou, 2 lembrete sem alarme).
+    env.DB.prepare(`CREATE TABLE IF NOT EXISTS alarm_push (device_id TEXT PRIMARY KEY, fid TEXT, can_notify INTEGER NOT NULL DEFAULT 0,
+      exact INTEGER NOT NULL DEFAULT 0, wake INTEGER NOT NULL DEFAULT 0, wake_since INTEGER, wake_at INTEGER)`),
   ]).then(() => addColumn(env, 'ALTER TABLE push_subs ADD COLUMN session_hash TEXT'))
     // v34: o aparelho entende o aviso de "limpar" (service worker novo). Os antigos não recebem esse push.
     .then(() => addColumn(env, 'ALTER TABLE push_subs ADD COLUMN clear_ok INTEGER'))
@@ -1119,7 +1124,16 @@ async function runPushes(env) {
     .bind(now, now - STALE_MS).all();
   const marked = await env.DB.prepare('UPDATE push_queue SET sent_at = ? WHERE sent_at IS NULL AND at <= ? AND at >= ?')
     .bind(now, now, now - STALE_MS).run();
-  if (marked.meta.changes) await sendPushes(env, due.length < 100 ? due : null);
+  // v50: a reserva sai junto, e um não espera nem derruba o outro.
+  const backup = async () => {
+    if (!firebaseAccount(env)) return;
+    if (marked.meta.changes) await markMissed(env, now);
+    await wakeDevices(env);
+  };
+  await Promise.all([
+    marked.meta.changes ? sendPushes(env, due.length < 100 ? due : null) : null,
+    backup().catch((error) => console.error('firebase', error)),
+  ]);
 }
 
 const subId = (endpoint) => sha256(endpoint);
@@ -1211,6 +1225,16 @@ async function pushSchedule(request, env, current, byTask = false) {
   const since = !taskId && Number.isInteger(body.since) && body.since >= 0 ? body.since : null;
   const newest = since === null ? null : await readMeta(env, 'pushScheduleSince');
   const stale = since !== null && !!newest && since < newest.since;
+  // v50: a agenda dos próximos dias mudou de verdade? (Outro aparelho reenviando a mesma não acorda ninguém.)
+  const agendaNow = Date.now();
+  const agenda = (list) => JSON.stringify(list.filter((item) => item.at > agendaNow && item.at <= agendaNow + ALARM_HORIZON_MS)
+    .map((item) => [item.key, Math.round(item.at), clip(item.title, 300), clip(item.body, 500)]).sort((a, b) => (a[0] < b[0] ? -1 : 1)));
+  let before = null;
+  if (!stale && firebaseAccount(env)) {
+    const { results } = await env.DB.prepare(`SELECT key, at, title, body FROM push_queue
+      WHERE sent_at IS NULL AND kind NOT IN ('test', 'clear') ${taskId ? 'AND task_id = ?' : ''}`).bind(...(taskId ? [taskId] : [])).all();
+    before = agenda(results);
+  }
   if (!stale) {
     const insert = env.DB.prepare('INSERT OR IGNORE INTO push_queue (key, at, task_id, kind, title, body) VALUES (?, ?, ?, ?, ?, ?)');
     await env.DB.batch([
@@ -1224,11 +1248,13 @@ async function pushSchedule(request, env, current, byTask = false) {
     // v34: o que tocou e não está mais pendente sai do painel dos outros aparelhos.
     // Versões antigas do app não mandam `due`: nada muda para elas.
     const upTo = Number.isFinite(body.now) ? body.now : Date.now();
+    let cleared = 0;
     if (taskId && body.due === false) {
-      await enqueueClears(env, { only: taskId, upTo, skipSession: current });
+      cleared = await enqueueClears(env, { only: taskId, upTo, skipSession: current });
     } else if (!taskId && Array.isArray(body.due) && body.due.length <= MAX_SCHEDULE && body.due.every((id) => typeof id === 'string')) {
-      await enqueueClears(env, { keep: new Set(body.due.map((id) => clip(id, 100))), upTo, skipSession: current });
+      cleared = await enqueueClears(env, { keep: new Set(body.due.map((id) => clip(id, 100))), upTo, skipSession: current });
     }
+    if (before !== null && (cleared || before !== agenda(items))) await markChanged(request, env, { session: current });
   }
   const [settings, devices] = await Promise.all([readMeta(env, 'pushSettings'), deviceCount(env)]);
   return reply(request, { ok: true, stale, settings: normalizePushSettings(settings), devices });
@@ -1308,6 +1334,7 @@ async function alarmDevice(request, env) {
 
 const dropAlarmDevices = (env, where, ...args) => env.DB.batch([
   env.DB.prepare(`DELETE FROM alarm_covered WHERE device_id IN (SELECT id FROM alarm_devices WHERE ${where})`).bind(...args),
+  env.DB.prepare(`DELETE FROM alarm_push WHERE device_id IN (SELECT id FROM alarm_devices WHERE ${where})`).bind(...args),
   env.DB.prepare(`DELETE FROM alarm_devices WHERE ${where}`).bind(...args),
 ]);
 
@@ -1346,7 +1373,7 @@ async function alarmsClaim(request, env) {
 }
 
 /** Próximos avisos ainda não enviados, para o Android agendar. Marca quais ele cobre. */
-async function alarmItems(env, device, ready) {
+async function alarmItems(env, device, ready, { ack = false, canNotify = false } = {}) {
   const now = Date.now();
   const { results } = await env.DB.prepare(`SELECT key, at, task_id AS taskId, kind, title, body FROM push_queue
     WHERE sent_at IS NULL AND kind <> 'clear' AND at >= ? AND at <= ? ORDER BY at LIMIT ?`).bind(now - 60000, now + ALARM_HORIZON_MS, ALARM_MAX_ITEMS).all();
@@ -1355,11 +1382,12 @@ async function alarmItems(env, device, ready) {
     // v35: o que já tocou (sent_at) continua anotado como deste celular. Antes, a atualização seguinte
     // apagava a anotação, e o próximo push (o de limpar, por exemplo) trazia de volta pelo site o
     // lembrete que o alarme já tinha mostrado: a notificação "voltava" no outro celular.
+    // v50: o app de tela própria confirma depois (/alarms/covered); até lá, vale o que já estava anotado.
     ready
       ? env.DB.prepare(`DELETE FROM alarm_covered WHERE device_id = ? AND key NOT IN
-        (SELECT key FROM push_queue WHERE sent_at IS NOT NULL)`).bind(device.id)
+        (SELECT key FROM push_queue ${ack ? '' : 'WHERE sent_at IS NOT NULL'})`).bind(device.id)
       : env.DB.prepare('DELETE FROM alarm_covered WHERE device_id = ?').bind(device.id),
-    ...(ready ? results.map((item) => insert.bind(device.id, item.key)) : []),
+    ...(ready && !ack ? results.map((item) => insert.bind(device.id, item.key)) : []),
     env.DB.prepare('UPDATE alarm_devices SET ready = ?, last_seen = ? WHERE id = ?').bind(ready ? 1 : 0, now, device.id),
   ]);
   // v36: lembretes resolvidos nas últimas 12 h (concluídos, adiados, mudados em qualquer aparelho). O APK 1.6
@@ -1367,7 +1395,7 @@ async function alarmItems(env, device, ready) {
   // do sinal do site, que não chegou ao APK 1.5 nos celulares reais.
   const { results: resolved } = await env.DB.prepare(`SELECT task_id AS t, MAX(at) AS at FROM push_queue
     WHERE kind = 'clear' AND task_id IS NOT NULL AND at >= ? GROUP BY task_id`).bind(now - CLEAR_LOOKBACK_MS).all();
-  return { items: results, now, ready, resolved };
+  return { items: results, now, ready, resolved, ...(ack ? { missed: canNotify ? await missedItems(env, device, resolved) : [] } : {}) };
 }
 
 /** v36: o que o APK conta da ponte (só números e horários). */
@@ -1382,11 +1410,12 @@ function bridgeInfo(input) {
 }
 
 async function alarmsList(request, env, device) {
-  const { exact, notify, bridge } = await request.json().catch(() => ({}));
+  const { exact, notify, bridge, ack, fid } = await request.json().catch(() => ({}));
   const info = bridgeInfo(bridge);
   if (info) await env.DB.prepare('UPDATE alarm_devices SET bridge = ? WHERE id = ?').bind(JSON.stringify(info), device.id).run();
   // Só conta como coberto se o Android pode agendar alarme exato e mostrar notificação.
-  return reply(request, await alarmItems(env, device, exact === true && notify === true));
+  if (ack === true) await saveAlarmPush(env, device, { fid, exact, notify });
+  return reply(request, await alarmItems(env, device, exact === true && notify === true, { ack: ack === true, canNotify: notify === true }));
 }
 
 /** Na hora de tocar: o aviso ainda vale? (Tarefa concluída ou mudada em outro aparelho sai da fila.) */
@@ -1457,11 +1486,14 @@ async function alarmsAct(request, env, device) {
   const body = await request.json().catch(() => ({}));
   if (!validAction(body)) return reply(request, { error: 'Pedido inválido.' }, 400);
   const done = await applyNotificationAction(env, body, { skipSub: device.sub_id || null });
+  if (done.task) await markChanged(request, env, { device: device.id });
+  const ack = body.ack === true;
+  const canNotify = ack && !!(await env.DB.prepare('SELECT can_notify FROM alarm_push WHERE device_id = ?').bind(device.id).first('can_notify'));
   // v35: `ok` também quando a notificação era de antes: o APK 1.5 só a tira do painel (`stale`).
   // v36: `resolved` é a lista do que foi resolvido (vem de alarmItems), para o APK 1.6.
   return reply(request, {
     ok: done.ok, ...(done.error ? { error: done.error } : {}), ...(done.resolved ? { stale: true } : {}),
-    ...(await alarmItems(env, device, !!device.ready)),
+    ...(await alarmItems(env, device, !!device.ready, { ack, canNotify })),
   });
 }
 
@@ -1469,22 +1501,190 @@ async function alarmsAct(request, env, device) {
 async function pushAct(request, env, current) {
   const body = await request.json().catch(() => ({}));
   if (!validAction(body)) return reply(request, { error: 'Pedido inválido.' }, 400);
-  return reply(request, await applyNotificationAction(env, body, { skipSession: current }));
+  const done = await applyNotificationAction(env, body, { skipSession: current });
+  if (done.task) await markChanged(request, env, { session: current });
+  return reply(request, done);
 }
 
 /** App web: este celular tem alarmes nativos ativos? */
 async function alarmsStatus(request, env, current) {
-  const row = await env.DB.prepare('SELECT id, name, ready, last_seen, created_at, bridge FROM alarm_devices WHERE session_hash = ?').bind(current).first();
+  const row = await env.DB.prepare(`SELECT d.id, d.name, d.ready, d.last_seen, d.created_at, d.bridge, p.fid
+    FROM alarm_devices d LEFT JOIN alarm_push p ON p.device_id = d.id WHERE d.session_hash = ?`).bind(current).first();
   let bridge = null;
   try { bridge = row?.bridge ? JSON.parse(row.bridge) : null; } catch { bridge = null; }
   return reply(request, row
-    ? { active: true, ready: !!row.ready, name: row.name, lastSeen: row.last_seen, createdAt: row.created_at, bridge }
+    ? { active: true, ready: !!row.ready, name: row.name, lastSeen: row.last_seen, createdAt: row.created_at, bridge, push: !!(row.fid && firebaseAccount(env)) }
     : { active: false });
 }
 
 async function alarmsRevoke(request, env, current) {
   await dropAlarmDevices(env, 'session_hash = ?', current);
   return reply(request, { active: false });
+}
+
+/* ---------- Reserva dos alarmes pelo Firebase (v50, só no app de tela própria) ---------- */
+// O alarme do Android continua sendo o principal. O Firebase só leva um sinal vazio, sem título nem
+// texto: ao recebê-lo, o app busca a agenda em /alarms/list, como já faz sozinho a cada 15 minutos.
+// A conta de serviço fica só no Worker, na variável secreta FIREBASE_SERVICE_ACCOUNT, cadastrada à mão
+// no painel da Cloudflare. Sem ela, nada daqui roda.
+const FCM_SCOPE = 'https://www.googleapis.com/auth/firebase.messaging';
+const FCM_GAP_MS = 30000; // muitas edições seguidas viram um sinal agora e outro no próximo minuto
+const FCM_GIVE_UP_MS = 30 * 60000;
+const FCM_SOON_MS = 3600000;
+const FCM_TIMEOUT_MS = 8000;
+const FCM_MAX_DEVICES = 10;
+
+let accountCache = { raw: null, account: null };
+function firebaseAccount(env) {
+  const raw = env.FIREBASE_SERVICE_ACCOUNT || null;
+  if (raw === accountCache.raw) return accountCache.account;
+  let account = null;
+  if (raw) {
+    try {
+      const json = JSON.parse(raw);
+      if (json.project_id && json.client_email && json.private_key) account = json;
+    } catch { /* tratado abaixo */ }
+    if (!account) console.error('firebase: FIREBASE_SERVICE_ACCOUNT não é o arquivo da conta de serviço');
+  }
+  accountCache = { raw, account };
+  return account;
+}
+
+let fcmAuth = null;
+/** Autorização de 1 hora, guardada para assinar só uma vez por hora (a assinatura gasta CPU). */
+async function fcmToken(env, account) {
+  const now = Date.now();
+  const valid = (auth) => auth && auth.key === account.private_key_id && auth.until > now + 5 * 60000;
+  if (!valid(fcmAuth)) fcmAuth = await readMeta(env, 'fcmAuth');
+  if (valid(fcmAuth)) return fcmAuth.token;
+  const der = b64urlBytes(account.private_key.replace(/-----[^-]+-----|\s/g, ''));
+  const key = await crypto.subtle.importKey('pkcs8', der, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['sign']);
+  const iat = Math.floor(now / 1000);
+  const aud = 'https://oauth2.googleapis.com/token';
+  const unsigned = `${b64urlText(JSON.stringify({ alg: 'RS256', typ: 'JWT', kid: account.private_key_id }))}.${b64urlText(JSON.stringify({
+    iss: account.client_email, scope: FCM_SCOPE, aud, iat, exp: iat + 3600,
+  }))}`;
+  const signature = b64url(await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key, new TextEncoder().encode(unsigned)));
+  const response = await fetch(aud, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: `${unsigned}.${signature}` }),
+    signal: AbortSignal.timeout(FCM_TIMEOUT_MS),
+  });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok || !body.access_token) throw new Error(`autorização recusada (${response.status} ${body.error || ''})`);
+  fcmAuth = { token: body.access_token, until: now + (body.expires_in || 3600) * 1000, key: account.private_key_id };
+  await writeMeta(env, 'fcmAuth', fcmAuth).run();
+  return fcmAuth.token;
+}
+
+/** Manda o sinal vazio. Devolve 'ok', 'gone' (o código não vale mais) ou 'retry'. */
+async function fcmSend(env, account, fid, urgent) {
+  try {
+    const response = await fetch(`https://fcm.googleapis.com/v1/projects/${encodeURIComponent(account.project_id)}/messages:send`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${await fcmToken(env, account)}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: { fid, data: { v: '1' }, android: { priority: urgent ? 'HIGH' : 'NORMAL', ttl: '3600s' } } }),
+      signal: AbortSignal.timeout(FCM_TIMEOUT_MS),
+    });
+    if (response.ok) return 'ok';
+    const body = await response.json().catch(() => ({}));
+    const code = (body.error?.details || []).find((detail) => detail.errorCode)?.errorCode || body.error?.status || '';
+    if (code === 'UNREGISTERED') return 'gone';
+    console.error('firebase', response.status, code);
+    if (response.status === 401) {
+      fcmAuth = null;
+      await env.DB.prepare("DELETE FROM meta WHERE key = 'fcmAuth'").run();
+    }
+  } catch (error) {
+    console.error('firebase', String(error?.message || error));
+  }
+  return 'retry';
+}
+
+const wakeRequests = new WeakSet();
+/** A agenda mudou: anota o sinal para os outros celulares; quem fez a mudança já se atualiza sozinho. */
+async function markChanged(request, env, { session = null, device = null }) {
+  if (!firebaseAccount(env)) return;
+  const { meta } = await env.DB.prepare(`UPDATE alarm_push SET wake = MAX(wake, 1), wake_since = COALESCE(wake_since, ?)
+    WHERE fid IS NOT NULL AND device_id IN (SELECT id FROM alarm_devices WHERE session_hash IS NOT ? AND id IS NOT ?)`)
+    .bind(Date.now(), session, device).run();
+  if (meta.changes) wakeRequests.add(request);
+}
+
+/** Lembretes que acabaram de vencer (sent_at = now): anota o sinal só para o celular cujo alarme não cobre algum. */
+const markMissed = (env, now) => env.DB.prepare(`UPDATE alarm_push SET wake = 2, wake_since = ?
+  WHERE fid IS NOT NULL AND can_notify = 1 AND EXISTS (SELECT 1 FROM push_queue q WHERE q.sent_at = ? AND q.kind <> 'clear' AND q.at >= ?
+    AND NOT EXISTS (SELECT 1 FROM alarm_covered c WHERE c.device_id = alarm_push.device_id AND c.key = q.key))`)
+  .bind(now, now, now - DUE_WINDOW_MS).run();
+
+/** Envia os sinais anotados. Falhou, tenta de novo a cada minuto, por até 30 minutos. */
+async function wakeDevices(env) {
+  const account = firebaseAccount(env);
+  if (!account) return;
+  const now = Date.now();
+  // Urgente (acorda o celular parado) só para lembrete sem alarme ou que toca dentro de 1 hora. O resto pode
+  // esperar o celular acordar: o Android rebaixa quem usa urgência sem mostrar nada.
+  const { results } = await env.DB.prepare(`SELECT device_id AS id, fid, wake, wake_since AS since, EXISTS (SELECT 1 FROM push_queue q
+      WHERE q.sent_at IS NULL AND q.kind <> 'clear' AND q.at <= ?
+      AND NOT EXISTS (SELECT 1 FROM alarm_covered c WHERE c.device_id = alarm_push.device_id AND c.key = q.key)) AS soon
+    FROM alarm_push WHERE wake > 0 AND fid IS NOT NULL AND (wake = 2 OR wake_at IS NULL OR wake_at < ?) LIMIT ?`)
+    .bind(now + FCM_SOON_MS, now - FCM_GAP_MS, FCM_MAX_DEVICES).all();
+  for (const row of results) {
+    // Quem zerar primeiro envia: o cron e um pedido ao mesmo tempo não mandam dois.
+    const claimed = await env.DB.prepare('UPDATE alarm_push SET wake = 0, wake_at = ? WHERE device_id = ? AND wake > 0').bind(now, row.id).run();
+    if (!claimed.meta.changes) continue;
+    const result = await fcmSend(env, account, row.fid, row.wake === 2 || !!row.soon);
+    if (result === 'gone') {
+      await env.DB.prepare('UPDATE alarm_push SET fid = NULL, wake = 0, wake_since = NULL WHERE device_id = ? AND fid = ?').bind(row.id, row.fid).run();
+    } else if (result === 'retry' && now - (row.since || now) < FCM_GIVE_UP_MS) {
+      await env.DB.prepare('UPDATE alarm_push SET wake = MAX(wake, ?) WHERE device_id = ?').bind(row.wake, row.id).run();
+    } else {
+      await env.DB.prepare('UPDATE alarm_push SET wake_since = NULL WHERE device_id = ? AND wake = 0').bind(row.id).run();
+    }
+  }
+}
+
+/** Guarda o que o app contou de si. A agenda que ele busca agora já atende o sinal pendente. */
+async function saveAlarmPush(env, device, { fid, exact, notify }) {
+  const id = typeof fid === 'string' && /^[\w-]{10,200}$/.test(fid) ? fid : null;
+  await env.DB.batch([
+    env.DB.prepare('UPDATE alarm_push SET fid = NULL, wake = 0 WHERE fid = ? AND device_id <> ?').bind(id, device.id),
+    env.DB.prepare(`INSERT INTO alarm_push (device_id, fid, can_notify, exact) VALUES (?, ?, ?, ?)
+      ON CONFLICT (device_id) DO UPDATE SET fid = excluded.fid, can_notify = excluded.can_notify, exact = excluded.exact, wake = 0, wake_since = NULL`)
+      .bind(device.id, id, notify === true ? 1 : 0, exact === true ? 1 : 0),
+  ]);
+}
+
+/**
+ * Lembretes da última hora que já venceram e que este celular não cobriu: o último de cada tarefa, sem os
+ * já resolvidos e sem os de antes de ele ativar os alarmes. O app confere o que já mostrou e não repete.
+ */
+async function missedItems(env, device, resolved) {
+  const { results } = await env.DB.prepare(`SELECT q.key, q.at, q.task_id AS taskId, q.kind, q.title, q.body, c.key AS covered FROM push_queue q
+    LEFT JOIN alarm_covered c ON c.device_id = ? AND c.key = q.key
+    WHERE q.sent_at IS NOT NULL AND q.kind <> 'clear' AND q.at >= MAX(?, (SELECT created_at FROM alarm_devices WHERE id = ?)) ORDER BY q.at`)
+    .bind(device.id, Date.now() - DUE_WINDOW_MS, device.id).all();
+  const clearedAt = new Map(resolved.map((row) => [row.t, row.at]));
+  const latest = new Map(results.map((item) => [item.taskId || item.key, item]));
+  return [...latest.values()].filter((item) => !item.covered && !(clearedAt.get(item.taskId) >= item.at))
+    .map(({ covered, ...item }) => item);
+}
+
+/** O app confirma o que agendou ou mostrou: só depois disso o servidor deixa de mandar a reserva. */
+async function alarmsCovered(request, env, device) {
+  const { keys } = await request.json().catch(() => ({}));
+  if (!Array.isArray(keys) || keys.length > 2 * ALARM_MAX_ITEMS || !keys.every((key) => typeof key === 'string' && key.length <= 200)) {
+    return reply(request, { error: 'Pedido inválido.' }, 400);
+  }
+  const list = JSON.stringify(keys);
+  await env.DB.batch([
+    env.DB.prepare(`DELETE FROM alarm_covered WHERE device_id = ? AND key NOT IN (SELECT value FROM json_each(?))
+      AND key NOT IN (SELECT key FROM push_queue WHERE sent_at IS NOT NULL)`).bind(device.id, list),
+    env.DB.prepare(`INSERT OR IGNORE INTO alarm_covered (device_id, key)
+      SELECT ?, key FROM push_queue WHERE key IN (SELECT value FROM json_each(?))`).bind(device.id, list),
+  ]);
+  return reply(request, { ok: true });
 }
 
 /* ---------- Conta Google: entrar com Google e backup no Google Drive ---------- */
@@ -1749,62 +1949,72 @@ async function driveFile(request, env) {
   return reply(request, { data: await response.json() });
 }
 
-export default {
-  async fetch(request, env) {
-    if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: headers(request) });
-    const { pathname } = new URL(request.url);
-    try {
-      if (request.method !== 'POST') return reply(request, { error: 'Não encontrado.' }, 404);
-      if (pathname === '/register') return await register(request, env);
-      if (pathname === '/login') return await login(request, env);
-      if (pathname === '/google/login') return await googleLogin(request, env);
-      if (pathname.startsWith('/push/')) await ensureTables(env);
-      if (pathname === '/push/due') return await pushDue(request, env);
-      if (pathname.startsWith('/alarms/')) await ensureTables(env);
-      if (pathname === '/alarms/claim') return await alarmsClaim(request, env);
-      const alarmRoutes = { '/alarms/list': alarmsList, '/alarms/check': alarmsCheck, '/alarms/act': alarmsAct };
-      if (alarmRoutes[pathname]) {
-        const device = await alarmDevice(request, env);
-        if (!device) return reply(request, { error: 'Alarmes desligados neste celular. Ative de novo no app.' }, 401);
-        return await alarmRoutes[pathname](request, env, device);
-      }
-      const routes = {
-        '/sync': (r, e) => sync(r, e),
-        '/logout': logout,
-        '/password': changePassword,
-        '/push/state': pushState,
-        '/push/subscribe': pushSubscribe,
-        '/push/unsubscribe': pushUnsubscribe,
-        '/push/settings': pushSettings,
-        '/push/schedule': pushSchedule,
-        '/push/task': pushTaskSchedule,
-        '/push/act': pushAct,
-        '/alarms/pair': alarmsPair,
-        '/alarms/status': alarmsStatus,
-        '/alarms/revoke': alarmsRevoke,
-        '/push/test': pushTest,
-        '/google/status': googleStatus,
-        '/google/link': googleLink,
-        '/google/unlink': googleUnlink,
-        '/drive/connect': driveConnect,
-        '/drive/backup': driveBackupNow,
-        '/drive/list': driveList,
-        '/drive/file': driveFile,
-        '/drive/disconnect': driveDisconnect,
-        '/profiles/save': profilesSave,
-        '/profiles/list': profilesList,
-        '/sessions/list': sessionsList,
-        '/sessions/revoke': sessionsRevoke,
-        '/sessions/revoke-others': sessionsRevokeOthers,
-      };
-      if (!routes[pathname]) return reply(request, { error: 'Não encontrado.' }, 404);
-      const current = await sessionHash(request, env);
-      if (!current) return reply(request, { error: 'Sessão encerrada.' }, 401);
-      return await routes[pathname](request, env, current);
-    } catch (error) {
-      console.error(error);
-      return reply(request, { error: 'Erro no servidor.' }, 500);
+async function route(request, env) {
+  if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: headers(request) });
+  const { pathname } = new URL(request.url);
+  try {
+    if (request.method !== 'POST') return reply(request, { error: 'Não encontrado.' }, 404);
+    if (pathname === '/register') return await register(request, env);
+    if (pathname === '/login') return await login(request, env);
+    if (pathname === '/google/login') return await googleLogin(request, env);
+    if (pathname.startsWith('/push/')) await ensureTables(env);
+    if (pathname === '/push/due') return await pushDue(request, env);
+    if (pathname.startsWith('/alarms/')) await ensureTables(env);
+    if (pathname === '/alarms/claim') return await alarmsClaim(request, env);
+    const alarmRoutes = { '/alarms/list': alarmsList, '/alarms/check': alarmsCheck, '/alarms/act': alarmsAct, '/alarms/covered': alarmsCovered };
+    if (alarmRoutes[pathname]) {
+      const device = await alarmDevice(request, env);
+      if (!device) return reply(request, { error: 'Alarmes desligados neste celular. Ative de novo no app.' }, 401);
+      return await alarmRoutes[pathname](request, env, device);
     }
+    const routes = {
+      '/sync': (r, e) => sync(r, e),
+      '/logout': logout,
+      '/password': changePassword,
+      '/push/state': pushState,
+      '/push/subscribe': pushSubscribe,
+      '/push/unsubscribe': pushUnsubscribe,
+      '/push/settings': pushSettings,
+      '/push/schedule': pushSchedule,
+      '/push/task': pushTaskSchedule,
+      '/push/act': pushAct,
+      '/alarms/pair': alarmsPair,
+      '/alarms/status': alarmsStatus,
+      '/alarms/revoke': alarmsRevoke,
+      '/push/test': pushTest,
+      '/google/status': googleStatus,
+      '/google/link': googleLink,
+      '/google/unlink': googleUnlink,
+      '/drive/connect': driveConnect,
+      '/drive/backup': driveBackupNow,
+      '/drive/list': driveList,
+      '/drive/file': driveFile,
+      '/drive/disconnect': driveDisconnect,
+      '/profiles/save': profilesSave,
+      '/profiles/list': profilesList,
+      '/sessions/list': sessionsList,
+      '/sessions/revoke': sessionsRevoke,
+      '/sessions/revoke-others': sessionsRevokeOthers,
+    };
+    if (!routes[pathname]) return reply(request, { error: 'Não encontrado.' }, 404);
+    const current = await sessionHash(request, env);
+    if (!current) return reply(request, { error: 'Sessão encerrada.' }, 401);
+    return await routes[pathname](request, env, current);
+  } catch (error) {
+    console.error(error);
+    return reply(request, { error: 'Erro no servidor.' }, 500);
+  }
+}
+
+export default {
+  async fetch(request, env, ctx) {
+    const response = await route(request, env);
+    // v50: o sinal aos outros celulares sai depois da resposta, sem atrasar quem salvou.
+    if (wakeRequests.has(request)) {
+      const waking = wakeDevices(env).catch((error) => console.error('firebase', error));
+      if (ctx?.waitUntil) ctx.waitUntil(waking); else await waking;
+    }
+    return response;
   },
   async scheduled(event, env, ctx) {
     ctx.waitUntil(runPushes(env).catch((error) => console.error('cron', error)));

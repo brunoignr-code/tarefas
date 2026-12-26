@@ -50,6 +50,7 @@ final class Pairing {
     /** Busca a agenda e diz, em palavras, como ficou. Usa a rede: fora da linha principal. */
     static String finish(Context c) {
         RefreshJob.schedulePeriodic(c);
+        Reserva.start(c);
         try {
             if (!Alarms.refresh(c)) return "Os alarmes não foram ativados. Tente de novo pelo app.";
             if (!Alarms.canNotify(c)) return "Alarmes ativados, mas as notificações do Afazeres estão desligadas no Android.";

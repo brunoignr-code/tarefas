@@ -7,3 +7,4 @@ local.properties
 chaves.properties
 .idea/
 *.iml
+google-services.json

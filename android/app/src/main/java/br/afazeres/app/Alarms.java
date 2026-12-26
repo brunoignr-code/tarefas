@@ -106,19 +106,68 @@ final class Alarms {
 
     /** Busca a agenda no servidor e reagenda os alarmes. Sem chave válida, desliga os alarmes deste celular. */
     static boolean refresh(Context c) throws Exception {
-        if (!paired(c)) return false;
+        return refresh(c, 15000);
+    }
+
+    static boolean refresh(Context c, int timeoutMs) throws Exception {
+        String token = token(c);
+        if (token == null) return false;
         JSONObject body = new JSONObject().put("exact", canExact(c)).put("notify", canNotify(c)).put("bridge", bridgeInfo(c));
+        if (BuildConfig.TELA_PROPRIA) body.put("ack", true).put("fid", prefs(c).getString("fid", null));
         JSONObject res;
         try {
-            res = Net.post("/alarms/list", body, token(c), 15000);
+            res = Net.post("/alarms/list", body, token, timeoutMs);
         } catch (Net.Unauthorized e) {
-            unpair(c);
+            // Uma chave antiga recusada não desliga os alarmes recém-ativados com outra.
+            if (token.equals(token(c))) unpair(c);
             return false;
         }
+        if (!applyAgenda(c, res, token)) return paired(c);
+        prefs(c).edit().putLong("refreshedAt", System.currentTimeMillis()).apply();
+        confirm(c, res, token);
+        return true;
+    }
+
+    /**
+     * Aplica a resposta do servidor: agenda nova, notificações já resolvidas e, no app de tela própria,
+     * os lembretes que venceram sem alarme aqui (`missed`). Duas buscas podem terminar fora de ordem:
+     * a mais velha é ignorada (devolve false).
+     */
+    static synchronized boolean applyAgenda(Context c, JSONObject res, String token) {
+        if (token == null || !token.equals(token(c))) return false;
+        long now = res.optLong("now", 0);
+        if (now > 0 && now < prefs(c).getLong("agendaAt", 0)) return false;
+        prefs(c).edit().putLong("agendaAt", now).apply();
         applyItems(c, res.optJSONArray("items"));
         applyResolved(c, res.optJSONArray("resolved"));
-        prefs(c).edit().putLong("refreshedAt", System.currentTimeMillis()).apply();
+        JSONArray missed = res.optJSONArray("missed");
+        for (int i = 0; missed != null && i < missed.length(); i++) {
+            JSONObject item = missed.optJSONObject(i);
+            if (item != null) showOnce(c, item);
+        }
         return true;
+    }
+
+    /**
+     * Diz ao servidor o que já virou alarme (ou foi mostrado) neste celular; o que faltar aqui vem pela
+     * reserva na hora do lembrete. Se a confirmação se perder, a reserva chega e o showOnce não repete.
+     */
+    static void confirm(Context c, JSONObject res, String token) {
+        if (!BuildConfig.TELA_PROPRIA || !res.has("missed")) return; // Servidor antigo: ele anota sozinho.
+        JSONArray keys = new JSONArray();
+        // Sem alarme exato, o Android pode atrasar: não conta como coberto.
+        for (String list : canExact(c) && canNotify(c) ? new String[] {"items", "missed"} : new String[] {"missed"}) {
+            JSONArray items = res.optJSONArray(list);
+            for (int i = 0; items != null && i < items.length(); i++) {
+                JSONObject item = items.optJSONObject(i);
+                if (item != null) keys.put(item.optString("key"));
+            }
+        }
+        try {
+            Net.post("/alarms/covered", new JSONObject().put("keys", keys), token, 8000);
+        } catch (Exception e) {
+            Log.w(TAG, "Agenda não confirmada; a reserva cobre", e);
+        }
     }
 
     /* ---------- v36 (APK 1.6): tirar do painel o que foi resolvido em outro aparelho ---------- */
@@ -235,7 +284,7 @@ final class Alarms {
             long at = item.optLong("at", 0);
             if (key.isEmpty() || shown.contains(key)) continue;
             if (at <= now) {
-                if (now - at <= HOUR) show(c, item);
+                if (now - at <= HOUR) showOnce(c, item);
                 continue;
             }
             PendingIntent pi = alarmIntent(c, item, PendingIntent.FLAG_UPDATE_CURRENT);
@@ -256,10 +305,11 @@ final class Alarms {
 
     /** Desliga os alarmes deste celular: apaga a chave e cancela tudo o que estava agendado. */
     static synchronized void unpair(Context c) {
-        prefs(c).edit().remove("token").putString("items", "[]").apply();
+        prefs(c).edit().remove("token").remove("fid").remove("agendaAt").putString("items", "[]").apply();
         scheduleCached(c);
         RefreshJob.cancel(c);
         Watch.stop(c);
+        Reserva.stop(c);
     }
 
     /** O dado (data) do Intent diferencia um alarme do outro: dois avisos nunca se sobrepõem. */
@@ -298,6 +348,13 @@ final class Alarms {
                 .putExtra("item", item.toString());
         PendingIntent pi = PendingIntent.getBroadcast(c, requestCode, intent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         return new Notification.Action.Builder(Icon.createWithResource(c, R.drawable.ic_notificacao), title, pi).build();
+    }
+
+    /** Mostra o lembrete se ele ainda não apareceu: o alarme e a reserva podem chegar juntos. */
+    static synchronized boolean showOnce(Context c, JSONObject item) {
+        if (shownKeys(c).contains(item.optString("key"))) return false;
+        show(c, item);
+        return true;
     }
 
     /** Mostra o lembrete: Concluir, Amanhã e Adiar 10 min resolvem sem abrir o app. */

@@ -32,7 +32,18 @@ const env = { DB: { prepare: (sql) => stmt(sql), batch: async (list) => list.map
 
 const pushed = [];
 const realFetch = fetch.bind(window);
+// Firebase de mentira (v50): guarda os sinais e responde como cada teste pedir.
+const fcm = { sent: [], tokens: 0, status: 200, code: '', assertion: '' };
 window.fetch = async (url, init) => {
+  if (String(url) === 'https://oauth2.googleapis.com/token') {
+    fcm.tokens += 1;
+    fcm.assertion = init.body.get('assertion');
+    return new Response(JSON.stringify({ access_token: `acesso${fcm.tokens}`, expires_in: 3600 }));
+  }
+  if (String(url).startsWith('https://fcm.googleapis.com/v1/')) {
+    fcm.sent.push({ url: String(url), auth: init.headers.Authorization, raw: init.body, ...JSON.parse(init.body).message });
+    return new Response(JSON.stringify(fcm.status === 200 ? { name: 'x' } : { error: { status: fcm.code, details: [{ errorCode: fcm.code }] } }), { status: fcm.status });
+  }
   if (String(url).startsWith('https://fcm.googleapis.com/')) {
     pushed.push({ url, auth: init.headers.Authorization, ttl: init.headers.TTL });
     return new Response('', { status: String(url).endsWith('gone') ? 410 : 201 });
@@ -619,6 +630,184 @@ window.fetch = prevFetch;
 
   await call('/alarms/revoke', {}, tokQ);
   await Promise.all([tokP, tokQ, tokN].map((t) => call('/logout', {}, t)));
+}
+
+// ---------- v50: reserva dos alarmes pelo Firebase ----------
+{
+  sqlite.run('DELETE FROM push_queue; DELETE FROM alarm_covered; DELETE FROM alarm_devices; DELETE FROM alarm_push; DELETE FROM push_subs;');
+  sqlite.run("DELETE FROM meta WHERE key = 'pushScheduleSince'");
+  const login = async () => (await call('/login', { login: 'teste-descartavel', proof })).body.token;
+  const [note, novo, velho] = [await login(), await login(), await login()];
+  const epV = 'https://fcm.googleapis.com/fcm/send/velho16';
+  await call('/push/subscribe', { endpoint: epV, clear: true }, velho);
+  const pair = async (session, extra = {}) => (await call('/alarms/claim', { code: (await call('/alarms/pair', extra, session)).body.code, name: 'Teste' })).body.token;
+  const devNovo = await pair(novo);
+  const devVelho = await pair(velho, { endpoint: epV });
+  sqlite.run('UPDATE alarm_devices SET created_at = ?', [Date.now() - 60000]); // ativados há 1 minuto
+  const FID = 'fidDoCelularNovo_00001';
+  const list = (extra = {}) => call('/alarms/list', { exact: true, notify: true, ack: true, fid: FID, ...extra }, devNovo);
+  const confirm = (keys) => call('/alarms/covered', { keys }, devNovo);
+  const sync = async () => { const res = (await list()).body; await confirm([...res.items, ...res.missed].map((i) => i.key)); return res; };
+  let since = 5000;
+  const item = (id, at, extra = {}) => ({ key: `${id}|x|0`, at, taskId: id, kind: 'remind', title: `Segredo ${id}`, body: 'b', ...extra });
+  const agenda = (items, extra = {}, who = note) => { since += 1; return call('/push/schedule', { since, items, ...extra }, who); };
+  const vence = (id) => sqlite.run('UPDATE push_queue SET at = ? WHERE key = ?', [Date.now() - 1000, `${id}|x|0`]);
+  const zera = () => { fcm.sent.length = 0; pushed.length = 0; sqlite.run('UPDATE alarm_push SET wake_at = NULL'); };
+  const linha = () => sql1('SELECT fid, wake, can_notify, exact FROM alarm_push')[0] || [];
+  const min = 60000;
+
+  // Sem o segredo: tudo como na v49.
+  await sync();
+  await agenda([item('f0', Date.now() + 5 * min)]);
+  vence('f0');
+  await cron();
+  check('v50: sem o segredo do Firebase, nada é enviado nem anotado', fcm.sent.length === 0 && fcm.tokens === 0 && linha()[1] === 0);
+  check('v50: sem o segredo, o APK 1.6 e o site continuam recebendo', pushed.some((p) => p.url === epV));
+  check('v50: sem o segredo, o app sabe que não há reserva', (await call('/alarms/status', {}, novo)).body.push === false);
+  check('v50: mesmo sem Firebase, a próxima busca traz o lembrete que faltou', (await sync()).missed.map((i) => i.key).join() === 'f0|x|0');
+  check('v50: confirmado, ele não volta', (await sync()).missed.length === 0);
+  env.FIREBASE_SERVICE_ACCOUNT = 'isto não é json';
+  await agenda([item('f1', Date.now() + 5 * min)]);
+  check('v50: segredo colado errado não derruba o servidor', fcm.sent.length === 0 && (await list()).status === 200);
+
+  const rsa = await crypto.subtle.generateKey({ name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' }, true, ['sign', 'verify']);
+  const pem = btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.exportKey('pkcs8', rsa.privateKey)))).replace(/(.{64})/g, '$1\n');
+  env.FIREBASE_SERVICE_ACCOUNT = JSON.stringify({ project_id: 'projeto-falso', client_email: 'conta@falsa.test', private_key_id: 'k1', private_key: `-----BEGIN PRIVATE KEY-----\n${pem}\n-----END PRIVATE KEY-----\n` });
+
+  // Mudança em outro aparelho.
+  zera();
+  await agenda([item('f1', Date.now() + 5 * min), item('f2', Date.now() + 5 * min)]);
+  check('v50: lembrete criado no notebook avisa o celular na hora, com urgência', fcm.sent.length === 1 && fcm.sent[0].fid === FID && fcm.sent[0].android.priority === 'HIGH');
+  check('v50: o sinal vai para o projeto certo e sem título nem texto', fcm.sent[0].url.endsWith('/projects/projeto-falso/messages:send') && !/Segredo|notification|title/.test(fcm.sent[0].raw));
+  const [jh, jp, js] = fcm.assertion.split('.');
+  const un64 = (t) => Uint8Array.from(atob(t.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+  const claims = JSON.parse(new TextDecoder().decode(un64(jp)));
+  check('v50: autorização assinada com a conta de serviço', claims.iss === 'conta@falsa.test' && claims.exp - claims.iat === 3600
+    && await crypto.subtle.verify('RSASSA-PKCS1-v1_5', rsa.publicKey, un64(js), new TextEncoder().encode(`${jh}.${jp}`)));
+  zera();
+  await agenda([item('f1', Date.now() + 5 * min, { at: sql1("SELECT at FROM push_queue WHERE key = 'f1|x|0'")[0][0] }), item('f2', 0, { at: sql1("SELECT at FROM push_queue WHERE key = 'f2|x|0'")[0][0] })]);
+  check('v50: a mesma agenda, reenviada por outro aparelho, não acorda o celular', fcm.sent.length === 0);
+  await agenda([item('f1', Date.now() + 5 * min)], {}, novo);
+  check('v50: mudança feita no próprio celular não manda sinal para ele', fcm.sent.length === 0);
+  await sync();
+  zera();
+  await agenda([item('f1', Date.now() + 5 * min), item('f3', Date.now() + 10 * 3600000)]);
+  check('v50: mudança para bem depois vai sem urgência', fcm.sent.length === 1 && fcm.sent[0].android.priority === 'NORMAL');
+  await agenda([item('f1', Date.now() + 5 * min), item('f3', Date.now() + 11 * 3600000)]);
+  check('v50: edições em seguida não viram vários sinais', fcm.sent.length === 1 && linha()[1] === 1);
+  sqlite.run('UPDATE alarm_push SET wake_at = ?', [Date.now() - 40000]);
+  await cron();
+  check('v50: o que ficou para trás sai no minuto seguinte', fcm.sent.length === 2 && linha()[1] === 0);
+  check('v50: a autorização é reaproveitada', fcm.tokens === 1);
+
+  // Na hora do lembrete.
+  await sync();
+  await call('/alarms/list', { exact: true, notify: true }, devVelho);
+  zera(); vence('f1');
+  await cron();
+  check('v50: alarme confirmado: nenhum sinal na hora (sem dobro)', fcm.sent.length === 0);
+  await agenda([item('f4', Date.now() + 5 * min)]);
+  await list();
+  zera(); vence('f4');
+  await cron();
+  check('v50: agenda buscada mas não confirmada (resposta perdida): a reserva avisa', fcm.sent.length === 1 && fcm.sent[0].android.priority === 'HIGH');
+  check('v50: o APK 1.6 continua pelo push do site', pushed.length === 1 && pushed[0].url === epV);
+  const miss = (await list()).body.missed;
+  check('v50: a busca traz só o que faltou, com o texto pelo servidor', miss.map((i) => i.key).join() === 'f4|x|0' && miss[0].title === 'Segredo f4' && !('covered' in miss[0]));
+  await confirm(['f4|x|0']);
+  check('v50: mostrado e confirmado, não volta', (await sync()).missed.length === 0);
+  check('v50: APK 1.6 não recebe os campos novos', !('missed' in (await call('/alarms/list', { exact: true, notify: true }, devVelho)).body));
+
+  // Insistência: só o último de cada tarefa; resolvido não volta.
+  const rung = (key, id, ago) => sqlite.run("INSERT INTO push_queue (key, at, sent_at, task_id, kind, title, body) VALUES (?, ?, ?, ?, 'remind', 'T', 'b')", [key, Date.now() - ago, Date.now() - ago, id]);
+  sqlite.run('UPDATE alarm_devices SET created_at = ?', [Date.now() - 3 * 3600000]);
+  rung('i|x|0', 'i', 10 * min); rung('i|x|1', 'i', 5 * min); rung('g|x|0', 'g', 5 * min); rung('h|x|0', 'h', 90 * min);
+  sqlite.run("INSERT INTO push_queue (key, at, task_id, kind, title, body) VALUES ('clear|g|1', ?, 'g', 'clear', '', '{}')", [Date.now() - min]);
+  check('v50: só o aviso mais novo de cada tarefa, sem os resolvidos nem os de mais de 1 hora', (await list()).body.missed.map((i) => i.key).join() === 'i|x|1');
+  await confirm(['i|x|1']);
+  check('v50: confirmado o mais novo, o anterior não aparece', (await list()).body.missed.length === 0);
+  sqlite.run('UPDATE alarm_devices SET created_at = ?', [Date.now()]);
+  await confirm([]);
+  sqlite.run("DELETE FROM alarm_covered");
+  check('v50: celular recém-ativado não recebe lembretes de antes', (await list()).body.missed.length === 0);
+
+  // Resolvido em outro aparelho.
+  sqlite.run('DELETE FROM push_queue; DELETE FROM alarm_covered');
+  rung('r9|x|0', 'r9', min);
+  zera();
+  await agenda([], { due: [], now: Date.now() });
+  check('v50: concluir no notebook avisa o celular, sem urgência, para tirar a notificação', fcm.sent.length === 1 && fcm.sent[0].android.priority === 'NORMAL' && (await list()).body.resolved.some((x) => x.t === 'r9'));
+  const pad2 = (n) => String(n).padStart(2, '0');
+  const d = new Date(Date.now() - 180 * min);
+  const hoje = `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}`;
+  const put = (id) => sqlite.run("INSERT OR REPLACE INTO items VALUES ('tasks', ?, ?, 0, 5)", [id, JSON.stringify({ id, title: 'T', status: 'open', listId: 'inbox', order: 0, notes: '', steps: [], tags: [], when: hoje, remindAt: `${hoje}T00:00`, _t: { title: 1 } })]);
+  put('b1'); put('b2'); put('b3');
+  zera();
+  await call('/alarms/act', { taskId: 'b1', action: 'done', offset: -180 }, devVelho);
+  check('v50: Concluir na notificação do outro celular também avisa', fcm.sent.length === 1);
+  zera();
+  await call('/push/act', { taskId: 'b2', action: 'done', offset: -180 }, note);
+  check('v50: Concluir na notificação do site também avisa', fcm.sent.length === 1);
+  zera();
+  const act = await call('/alarms/act', { taskId: 'b3', action: 'snooze', offset: -180, ack: true }, devNovo);
+  check('v50: o botão usado no próprio celular não manda sinal para ele', fcm.sent.length === 0 && act.body.ok && Array.isArray(act.body.missed));
+
+  // Permissões e falhas.
+  sqlite.run('DELETE FROM push_queue; DELETE FROM alarm_covered');
+  await list({ notify: false });
+  await agenda([item('p1', Date.now() + 5 * min)]);
+  zera(); vence('p1');
+  await cron();
+  check('v50: notificações bloqueadas no Android: não gasta sinal urgente', fcm.sent.every((x) => x.android.priority !== 'HIGH'));
+  await list({ exact: false });
+  await agenda([item('p2', Date.now() + 5 * min)]);
+  zera(); vence('p2');
+  await cron();
+  check('v50: sem alarme exato, a reserva avisa na hora', fcm.sent.some((x) => x.android.priority === 'HIGH'));
+
+  await sync();
+  await agenda([item('q1', Date.now() + 5 * min)]);
+  zera(); vence('q1');
+  Object.assign(fcm, { status: 503, code: 'UNAVAILABLE' });
+  await cron();
+  check('v50: Firebase fora do ar: o resto segue e o sinal fica guardado', fcm.sent.length === 1 && linha()[1] === 2 && pushed.some((p) => p.url === epV));
+  Object.assign(fcm, { status: 200, code: '' });
+  await cron();
+  check('v50: voltou, o sinal sai no minuto seguinte', fcm.sent.length === 2 && linha()[1] === 0);
+  Object.assign(fcm, { status: 503, code: 'UNAVAILABLE' });
+  sqlite.run('UPDATE alarm_push SET wake = 2, wake_since = ?', [Date.now() - 31 * min]);
+  await cron();
+  check('v50: depois de 30 minutos, desiste', linha()[1] === 0);
+  Object.assign(fcm, { status: 401, code: 'UNAUTHENTICATED' });
+  sqlite.run('UPDATE alarm_push SET wake = 2, wake_since = ?', [Date.now()]);
+  await cron();
+  Object.assign(fcm, { status: 200, code: '' });
+  await cron();
+  check('v50: autorização recusada é trocada por uma nova', fcm.tokens === 2 && linha()[1] === 0);
+  Object.assign(fcm, { status: 404, code: 'UNREGISTERED' });
+  sqlite.run('UPDATE alarm_push SET wake = 1');
+  zera();
+  await cron();
+  check('v50: código que não vale mais é apagado', linha()[0] === null && linha()[1] === 0);
+  Object.assign(fcm, { status: 200, code: '' });
+  await list({ fid: 'codigoNovoDoMesmoCelular' });
+  check('v50: código novo do celular substitui o anterior', linha()[0] === 'codigoNovoDoMesmoCelular');
+  await list();
+
+  // Código preso à sessão.
+  const st = await call('/alarms/status', {}, novo);
+  check('v50: o app vê que a reserva está ligada, sem o código', st.body.push === true && !JSON.stringify(st.body).includes(FID));
+  check('v50: confirmação sem chave ou inválida recusada', (await call('/alarms/covered', { keys: [] })).status === 401 && (await confirm('x')).status === 400);
+  const devNovo2 = await pair(novo);
+  check('v50: ativar de novo apaga o código da ativação anterior', sql1('SELECT COUNT(*) FROM alarm_push')[0][0] === 0);
+  await call('/alarms/list', { exact: true, notify: true, ack: true, fid: FID }, devNovo2);
+  await call('/alarms/revoke', {}, novo);
+  check('v50: desativar os alarmes apaga o código', sql1('SELECT COUNT(*) FROM alarm_push')[0][0] === 0);
+  await call('/alarms/list', { exact: true, notify: true, ack: true, fid: FID }, await pair(novo));
+  await call('/logout', {}, novo);
+  check('v50: sair da conta apaga o código', sql1('SELECT COUNT(*) FROM alarm_push')[0][0] === 0);
+  delete env.FIREBASE_SERVICE_ACCOUNT;
+  await Promise.all([note, velho].map((t) => call('/logout', {}, t)));
 }
 
 lines.push(`\nCron (no navegador, só referência): ${cronMs.toFixed(1)} ms no total, incluindo esperas`);

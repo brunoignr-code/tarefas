@@ -2,7 +2,7 @@
 
 Escrito em 25/12/2026, com o app na v46, o servidor na v47 e o APK 1.6.
 
-**Situação:** sprint 1 publicado em 26/12/2026 (v48), com a recuperação confirmada no celular. Sprint 2: app de teste gerado (`afazeres-teste-1.apk`) e site publicado em 26/12/2026 (v49); falta instalar e testar no celular. Os sprints 3 e 4 não começaram.
+**Situação:** sprint 1 publicado em 26/12/2026 (v48), com a recuperação confirmada no celular. Sprint 2: app de teste gerado (`afazeres-teste-1.apk`) e site publicado em 26/12/2026 (v49); falta instalar e testar no celular. Sprint 3: código pronto e testado no PC (v50), ainda sem publicar; projeto criado no Firebase e `afazeres-teste-2.apk` gerado; chave guardada na Cloudflare e servidor e site publicados (v50); falta testar no celular. O sprint 4 não começou.
 
 ## Objetivo
 
@@ -99,15 +99,15 @@ Quando algo muda, o servidor avisa o celular pelo Firebase, e o app refaz os ala
 
 ### Claude
 
-- [ ] Conectar o APK e o servidor ao Firebase.
-- [ ] Refazer os alarmes e tirar notificações já resolvidas ao receber um aviso.
-- [ ] Evitar lembretes em dobro entre alarme e reserva.
-- [ ] Mostrar um alerta no app quando os alarmes estiverem desligados ou sem permissão.
+- [ ] Conectar o APK e o servidor ao Firebase (APK e servidor prontos; falta comprovar no celular).
+- [x] Refazer os alarmes e tirar notificações já resolvidas ao receber um aviso (no PC, simulado; no celular, falta).
+- [x] Evitar lembretes em dobro entre alarme e reserva (no PC, simulado; no celular, falta).
+- [x] Mostrar um alerta no app quando os alarmes estiverem desligados ou sem permissão.
 
 ### Bruno
 
-- [ ] Criar o projeto gratuito no Firebase.
-- [ ] Cadastrar a chave do Firebase como segredo na Cloudflare. O Claude orienta, mas não vê a chave.
+- [x] Criar o projeto gratuito no Firebase.
+- [x] Cadastrar a chave do Firebase como segredo na Cloudflare. O Claude orienta, mas não vê a chave.
 
 ### Pronto quando
 

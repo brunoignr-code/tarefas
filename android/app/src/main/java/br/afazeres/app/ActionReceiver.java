@@ -22,19 +22,20 @@ public class ActionReceiver extends BroadcastReceiver {
         PendingResult result = goAsync();
         Alarms.IO.execute(() -> {
             JSONObject item = null;
+            String token = Alarms.token(app);
             try {
                 item = new JSONObject(raw);
                 String taskId = item.optString("taskId");
                 JSONObject body = new JSONObject().put("taskId", taskId).put("action", action).put("offset", Alarms.offsetMinutes());
-                JSONObject res = Net.post("/alarms/act", body, Alarms.token(app), 8000);
+                if (BuildConfig.TELA_PROPRIA) body.put("ack", true);
+                JSONObject res = Net.post("/alarms/act", body, token, 8000);
                 if (res.optBoolean("ok")) {
                     Alarms.cancelNotification(app, item);
                 } else {
                     Alarms.showProblem(app, item, res.optString("error", "Não deu para fazer isso agora.") + " Toque para abrir o app.", "#today");
                 }
-                Alarms.applyItems(app, res.optJSONArray("items"));
                 // v36: o que foi resolvido em outro aparelho também sai do painel.
-                Alarms.applyResolved(app, res.optJSONArray("resolved"));
+                if (Alarms.applyAgenda(app, res, token)) Alarms.IO.execute(() -> Alarms.confirm(app, res, token));
             } catch (Net.Unauthorized e) {
                 Alarms.unpair(app);
                 if (item != null) offline(app, item, action);

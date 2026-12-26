@@ -5,8 +5,8 @@ const port = typeof window !== 'undefined' && typeof window.AfazeresAndroid?.pos
 
 export const NATIVE = !!port;
 
-/** O que o Android conta de si: nome do app, modelo, permissão de notificação e modo escuro do celular. */
-export const device = { version: 0, app: '', model: '', permission: 'default', dark: null };
+/** O que o Android conta de si: nome do app, modelo, permissão de notificação, modo escuro, alarmes ativados e alarme exato liberado (null: APK de teste 1). */
+export const device = { version: 0, app: '', model: '', permission: 'default', dark: null, alarms: null, exact: null };
 
 const answers = new Map();
 const listeners = {};
@@ -35,9 +35,9 @@ export function ask(type, data = {}, timeout = 0) {
 /** Avisos que partem do Android: info, back, share, new e open. */
 export const listen = (type, handler) => { listeners[type] = handler; };
 
-function learn({ version, app, model, permission, dark }) {
+function learn({ version, app, model, permission, dark, alarms = null, exact = null }) {
   const before = JSON.stringify(device);
-  Object.assign(device, { version, app, model, permission, dark });
+  Object.assign(device, { version, app, model, permission, dark, alarms, exact });
   return JSON.stringify(device) !== before;
 }
 

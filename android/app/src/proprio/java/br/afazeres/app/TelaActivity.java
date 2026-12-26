@@ -67,7 +67,7 @@ import java.util.List;
 public class TelaActivity extends Activity {
     private static final String BRIDGE = "AfazeresAndroid";
     /** Continua a conta das versões que o site conhece (o APK 1.6 é o 16). */
-    private static final int VERSION = 20;
+    private static final int VERSION = 21;
     private static final String ASKED = "pediuNotificacao";
     private static final int ASK_FOR_PAIRING = 1;
     private static final int ASK_FOR_SITE = 2;
@@ -487,12 +487,13 @@ public class TelaActivity extends Activity {
                 break;
             case "unpair":
                 Alarms.unpair(getApplicationContext());
+                post(info());
                 break;
             case "signal":
                 Alarms.handleSignal(this, request.toString());
                 break;
             case "notify":
-                Alarms.show(this, request.getJSONObject("item").put("noButtons", !Alarms.paired(this)));
+                show(request.getJSONObject("item").put("noButtons", !Alarms.paired(this)));
                 reply(id, "ok", true);
                 break;
             case "tray":
@@ -508,6 +509,9 @@ public class TelaActivity extends Activity {
                 } else {
                     reply(id, "permission", permission());
                 }
+                break;
+            case "exact":
+                Pairing.askExactAlarms(this);
                 break;
             case "settings":
                 startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName()));
@@ -528,7 +532,8 @@ public class TelaActivity extends Activity {
     private JSONObject info() {
         boolean dark = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
         return message("info", "version", VERSION, "app", getString(R.string.launcherName),
-                "model", Build.MODEL == null ? "" : Build.MODEL, "permission", permission(), "dark", dark);
+                "model", Build.MODEL == null ? "" : Build.MODEL, "permission", permission(), "dark", dark,
+                "alarms", Alarms.paired(this), "exact", Alarms.canExact(this));
     }
 
     /** {type: …, chave: valor…} */
@@ -611,6 +616,32 @@ public class TelaActivity extends Activity {
         return canAsk ? "default" : "denied";
     }
 
+    /**
+     * Lembrete mostrado pelo site (o que ainda não sincronizou). Usa a mesma chave do servidor, para o
+     * alarme e a reserva não o repetirem depois. O devolvido ao painel e o de teste aparecem sempre.
+     */
+    private void show(JSONObject item) throws JSONException {
+        String key = item.optString("key");
+        if (key.startsWith("site|") && !item.optString("taskId").isEmpty() && !item.optBoolean(Alarms.RESTORED)) {
+            Alarms.showOnce(this, item.put("key", key.substring("site|".length())));
+        } else {
+            Alarms.show(this, item);
+        }
+    }
+
+    /** Permissão mudada nas configurações do Android: o servidor precisa saber quem depende da reserva. */
+    private void noticePermissions() {
+        String now = Alarms.canNotify(this) + "|" + Alarms.canExact(this);
+        if (!Alarms.paired(this) || now.equals(Alarms.prefs(this).getString("permissoes", null))) return;
+        Alarms.IO.execute(() -> {
+            try {
+                if (Alarms.refresh(getApplicationContext())) Alarms.prefs(this).edit().putString("permissoes", now).apply();
+            } catch (Exception e) {
+                RefreshJob.runSoon(getApplicationContext());
+            }
+        });
+    }
+
     /** Os lembretes que estão no painel de notificações. */
     private JSONArray tray() throws JSONException {
         JSONArray items = new JSONArray();
@@ -633,6 +664,8 @@ public class TelaActivity extends Activity {
     protected void onResume() {
         super.onResume();
         post(info()); // A permissão pode ter mudado nas configurações do Android.
+        noticePermissions();
+        if (Alarms.paired(this)) Reserva.start(this);
     }
 
     @Override
