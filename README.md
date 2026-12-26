@@ -30,13 +30,15 @@ A hospedagem guarda só o código. As tarefas ficam no aparelho.
 
 ### App Android (APK, desde 9/11)
 
+> **Afazeres Teste (sprint 2 de `SPRINTS-SEM-CHROME.md`):** segundo app (`br.afazeres.teste`), instalado ao lado do atual, com o site em uma WebView própria (`TelaActivity`). Precisa do site na v49 ou mais nova. Conversa com o site por mensagens no objeto `AfazeresAndroid`, que só o endereço do site recebe; links de fora abrem no navegador. Limites até o sprint 3: não há push, então o que muda em outro aparelho chega em cerca de 15 minutos ou ao abrir o app; e um lembrete criado sem internet só vira alarme depois de sincronizar (com o app aberto, ele avisa assim mesmo). O resto desta seção é sobre o app atual.
+
 A pasta `android/` gera um APK do tipo TWA (Trusted Web Activity): ele abre o endereço publicado dentro do Chrome, em tela cheia, com ícone, nome e notificações próprios. O conteúdo continua vindo do GitHub Pages, então **cada publicação chega ao celular sozinha, sem reinstalar**. Só é preciso instalar um APK novo quando mudar algo em `android/` (ícone, atalhos, versão).
 
 - **Instalar:** copie `C:\Python - local\apk-afazeres\afazeres-1.6.apk` (o mais novo) para o celular e abra-o (o Android pede para permitir "instalar apps desconhecidos" para o app de Arquivos), ou, com o cabo e a depuração USB ligada, rode `adb install -r` com esse arquivo.
 - **Dados:** o TWA usa o armazenamento do Chrome do próprio celular. Se você já usava o app pelo Chrome nesse celular, o login, as tarefas e "Receber neste aparelho" continuam valendo.
 - **Tela cheia:** depende de `https://brunoignr-code.github.io/.well-known/assetlinks.json` (repositório `brunoignr-code.github.io`), que traz o SHA-256 da chave. Se a barra de endereço aparecer no topo, a verificação falhou.
 - **Chave de assinatura:** `C:\Python - local\chaves-android\` (fora do repositório). Faça backup dessa pasta. Sem ela não dá para atualizar o app sem desinstalar e refazer o `assetlinks.json`.
-- **Compilar:** na pasta `android/`, com `JAVA_HOME` apontando para o Java do Android Studio (`C:\Program Files\Android\Android Studio\jbr`), rode `gradlew.bat assembleRelease`. O APK sai em `android/app/build/outputs/apk/release/`. Suba `versionCode` em `android/app/build.gradle.kts` a cada APK novo.
+- **Compilar:** na pasta `android/`, com `JAVA_HOME` apontando para o Java do Android Studio (`C:\Program Files\Android\Android Studio\jbr`), rode `gradlew.bat assembleAtualRelease` (app atual) ou `gradlew.bat assembleProprioRelease` ("Afazeres Teste"). O APK sai em `android/app/build/outputs/apk/<versão>/release/`. Suba `versionCode` em `android/app/build.gradle.kts` a cada APK novo.
 - **Ícones:** `python tools/gerar_icones.py`, na pasta `android/`, a partir de `icons/icon-folha-512.png`.
 - **Alarmes nativos (APK 1.4, v30):** além da TWA, o APK tem código Java próprio em `android/app/src/main/java/br/afazeres/app/`: `PairActivity` (recebe `afazeres://parear?c=…`), `Alarms` (agenda alarmes exatos e mostra a notificação com Concluir, Amanhã e Adiar 10 min), `AlarmReceiver` (na hora, confere em `/alarms/check` se ainda vale), `ActionReceiver` (botões, por `/alarms/act`), `BootReceiver` (reagenda ao ligar o celular, ao atualizar o app ou ao mudar a hora) e `RefreshJob` (busca a agenda a cada ~15 min). O build **debug** fala com um servidor falso em `http://10.0.2.2:8790` (o PC visto do emulador); o **release** usa o servidor real. O APK abre o site com `?apk=15` (o 1.4 usava `?apk=14`), para o app web saber que pode oferecer os alarmes. Desde o 1.5 (v34), a `DelegationService` também recebe a notificação-sinal "Atualizando os lembretes" do site, não a mostra e refaz a agenda e tira as notificações resolvidas.
 
@@ -72,7 +74,17 @@ Em Config. > Lembretes com o app fechado, marque "Receber neste aparelho" em cad
 - Concluir, Adiar e Amanhã na notificação não abrem o app (desde a v15): o service worker registra no aparelho e avisa o servidor. Sem internet, a mudança sobe quando o app abrir.
 - Sem widget Android, Google Agenda, listas compartilhadas ou importação direta do To Do.
 
-## Estado do projeto (26 de dezembro de 2026, v48)
+## Estado do projeto (26 de dezembro de 2026, v49)
+
+### v49 (só app) e "Afazeres Teste": o site fora do Chrome
+
+Sprint 2 do `SPRINTS-SEM-CHROME.md`. Sem mudança no servidor nem no APK 1.6. A v49 só muda algo dentro do app novo; no navegador e no 1.6, tudo continua igual. O APK de teste precisa dela (`C:\Python - local\apk-afazeres\afazeres-teste-1.apk`).
+
+- **Refeito no Android:** voltar, compartilhar, atalhos, exportar, importar, copiar, perguntas de confirmação, cores das barras e permissão de notificação.
+- **Alarmes:** o site entrega o código direto ao app e avisa cada mudança na hora. O perfil da conta usa o nome "Galaxy A55 · Afazeres Teste", separado do Chrome do mesmo celular. Sair da conta desliga os alarmes.
+- **Escondido no app:** entrar com Google, ligar a conta, conectar o Drive e "Receber neste aparelho". Backup e restauração de um Drive já conectado continuam.
+- **Testado no PC**, com dados fictícios, servidor em memória e um Android simulado: tudo acima do lado do site, abrir e criar tarefa sem internet, v48 instalada atualizando para a v49, navegador comum igual, 78 testes das regras e os do servidor. Os APKs compilam, com a mesma chave; o manifesto do app atual é idêntico ao do 1.6.
+- **Não testado:** todo o código Android do app de teste, que só roda no celular.
 
 ### v48 (app e servidor): configurações de cada aparelho na conta
 
@@ -647,7 +659,8 @@ Segue o `ROTEIRO-REDESENHO.md`. Só tela: sem mudança no servidor, no login ou 
 
 ## Estrutura
 
-- `android/`: projeto do APK (TWA). Sem código próprio além do serviço que repassa as notificações; a configuração está no `AndroidManifest.xml` e em `res/values/strings.xml`.
+- `android/`: projeto dos dois apps Android. `src/main` tem os alarmes, comuns aos dois; `src/atual`, o app atual (TWA, dentro do Chrome); `src/proprio`, o "Afazeres Teste" (WebView própria).
+- `js/native.js`: conversa com o app Android de tela própria. No navegador e no APK 1.6 fica desligado.
 - `server/worker.js`: servidor de sincronização e login.
 - `js/sync-core.js` e `js/sync.js`: regras de junção e conversa com o servidor.
 - `js/push-core.js` e `js/push.js`: agenda dos avisos com o app fechado e inscrição do aparelho.

@@ -707,6 +707,8 @@ test('v48: resumo e nomes dos aparelhos', () => {
   const android = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36';
   eq([deviceLabel(android, 'SM-A556E'), deviceLabel(android, 'SM-A176B'), deviceLabel(android, 'Pixel 9'), deviceLabel(android)],
     ['Galaxy A55 · Chrome', 'Galaxy A17 · Chrome', 'Pixel 9 · Chrome', 'Android · Chrome']);
+  // O app de tela própria não pode tomar o perfil do Chrome no mesmo celular.
+  eq(deviceLabel(android, 'SM-A556E', 'Afazeres Teste'), 'Galaxy A55 · Afazeres Teste');
 });
 test('v48: perfis estragados num backup são ignorados', () => {
   eq(cleanProfiles([null, 3, { id: 'a' }, { id: 'b', settings: { mode: 'dark', x: 1 } }]), [{ id: 'b', name: 'Aparelho', settings: { mode: 'dark' }, at: 0 }]);

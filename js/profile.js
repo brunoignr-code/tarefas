@@ -69,13 +69,16 @@ export const cleanProfiles = (list) => (Array.isArray(list) ? list : [])
     at: Number.isFinite(item.at) ? item.at : 0,
   }));
 
-/** Nome para reconhecer o aparelho: "Galaxy A55 · Chrome", "Windows · Edge". */
-export function deviceLabel(userAgent, model = '') {
+/**
+ * Nome para reconhecer o aparelho: "Galaxy A55 · Chrome", "Windows · Edge". No app Android de tela
+ * própria vale o nome do app: ele não é o mesmo aparelho que o Chrome do mesmo celular.
+ */
+export function deviceLabel(userAgent, model = '', app = '') {
   const galaxy = model.match(/^SM-A(\d\d)\d/);
   const system = galaxy ? `Galaxy A${galaxy[1]}`
     : model || (/Android/.test(userAgent) ? 'Android' : /iPhone|iPad/.test(userAgent) ? 'iPhone ou iPad'
       : /Windows/.test(userAgent) ? 'Windows' : /Macintosh/.test(userAgent) ? 'Mac' : /Linux/.test(userAgent) ? 'Linux' : 'Aparelho');
-  const browser = /Edg(A|iOS)?\//.test(userAgent) ? 'Edge' : /Firefox\//.test(userAgent) ? 'Firefox'
-    : /Chrome\//.test(userAgent) ? 'Chrome' : /Safari\//.test(userAgent) ? 'Safari' : '';
+  const browser = app || (/Edg(A|iOS)?\//.test(userAgent) ? 'Edge' : /Firefox\//.test(userAgent) ? 'Firefox'
+    : /Chrome\//.test(userAgent) ? 'Chrome' : /Safari\//.test(userAgent) ? 'Safari' : '');
   return (browser ? `${system} · ${browser}` : system).slice(0, 60);
 }

@@ -1,10 +1,13 @@
 // Conta Google: botão "Entrar com Google" (login) e autorização do Google Drive (backup).
 // Usa a biblioteca oficial do Google (Google Identity Services), carregada só quando precisa.
 import { DEMO } from './demo.js';
+import { NATIVE } from './native.js';
 
 // ID público do cliente OAuth (o mesmo de server/worker.js). Não é segredo.
 export const GOOGLE_CLIENT_ID = '643498059820-hocjtrln1pfprt1naj3jmi6dk4chum6m.apps.googleusercontent.com';
 export const googleReady = () => !GOOGLE_CLIENT_ID.startsWith('COLOQUE_AQUI');
+/** As janelas do Google (entrar, ligar a conta, autorizar o Drive) não abrem em WebView: o Google bloqueia. */
+export const googleWindows = () => googleReady() && !NATIVE;
 
 const DRIVE_SCOPE = 'openid email https://www.googleapis.com/auth/drive.file';
 let loading = null;

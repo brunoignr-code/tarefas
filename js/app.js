@@ -21,7 +21,12 @@ import {
 import {
   authenticate, callServer, changePassword, createSync, endSession,
 } from './sync.js';
-import { googleReady, loadGoogle, renderGoogleButton, requestDriveCode } from './google.js';
+import {
+  googleReady, googleWindows, loadGoogle, renderGoogleButton, requestDriveCode,
+} from './google.js';
+import {
+  NATIVE, ask, askPermission, device, hello, listen, tell,
+} from './native.js';
 import {
   DEMO, DEMO_DB, DEMO_SEED_VERSION, appPath, demoData, localKey,
 } from './demo.js';
@@ -29,7 +34,7 @@ import {
 const INBOX = 'inbox';
 // Atualize junto com CACHE em sw.js a cada publicação.
 const APP_NAME = 'Minha lista de afazeres';
-const APP_VERSION = 'v48 · 26/12/2026';
+const APP_VERSION = 'v49 · 26/12/2026';
 const WEEKDAYS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 const WEEKDAYS_FULL = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
 const FREQ_LABELS = {
@@ -533,14 +538,23 @@ async function moveTask(id, direction) {
 /* ---------- Lembretes ---------- */
 
 async function showNotification(task, { time = null, step = 0, again = false } = {}) {
-  if (!('Notification' in window) || Notification.permission !== 'granted') return;
+  if (notificationState() !== 'granted') return;
   // v30: com os alarmes nativos valendo neste celular, o Android já toca o lembrete (sem repetir aqui).
   // v32: pedido pelo botão "mostrar de novo", aparece mesmo assim.
-  if (time && alarmsReady() && !again) return;
+  // No app de tela própria, o que ainda não chegou ao servidor não virou alarme: avisa daqui.
+  if (time && alarmsReady() && !again && !(NATIVE && task._dirty)) return;
   let body = 'Toque para ver a tarefa.';
   if (time) body = step ? `Ainda pendente · lembrete das ${time.slice(11)}` : `Lembrete das ${time.slice(11)}`;
   // v33: lembrete de um dia anterior devolvido ao painel diz o dia.
   if (time && again && time.slice(0, 10) !== today()) body = `Lembrete de ${formatDateTime(time).toLowerCase()}`;
+  if (NATIVE) {
+    // Na demonstração, os botões e o toque cairiam no app de verdade.
+    if (DEMO) return;
+    await ask('notify', {
+      item: { key: `site|${task.id}|${time}|${step}`, title: task.title, body, at: Date.now(), kind: 'remind', silent: again, restored: again, ...(time ? { taskId: task.id } : {}) },
+    }, 5000);
+    return;
+  }
   const options = {
     body,
     tag: task.id,
@@ -612,6 +626,7 @@ function restorableItems() {
 /** Etiquetas (id da tarefa) das notificações do app que ainda estão no painel. */
 async function notificationsInTray() {
   try {
+    if (NATIVE) return new Set((await ask('tray', {}, 5000)).items.map((item) => item.tag));
     const registration = 'serviceWorker' in navigator ? await navigator.serviceWorker.getRegistration() : null;
     const shown = registration ? await registration.getNotifications() : [];
     return new Set(shown.map((item) => item.tag).filter(Boolean));
@@ -666,6 +681,11 @@ const SIGNAL_TAG = 'afazeres-sinal';
 const BRIDGE_APK = 15;
 
 async function signalNative(payload) {
+  if (NATIVE) {
+    // Direto ao Android, sem a notificação-sinal que o APK 1.6 precisa receber pelo Chrome.
+    if (!DEMO) tell('signal', { ...payload, at: Date.now() });
+    return;
+  }
   if (DEMO || apkVersion() < BRIDGE_APK || !alarmsReady() || notificationState() !== 'granted') return;
   try {
     const registration = await navigator.serviceWorker?.getRegistration?.();
@@ -689,6 +709,16 @@ async function signalNative(payload) {
  */
 async function closeResolvedNotifications() {
   try {
+    if (NATIVE) {
+      if (DEMO) return;
+      const now = localDateTime();
+      const tags = (await ask('tray', {}, 5000)).items.filter(({ tag, restored }) => {
+        const task = findTask(tag);
+        return task && !(restored ? restorableReminder(task) : activeReminder(task, now));
+      }).map((item) => item.tag);
+      if (tags.length) tell('cancel', { tags });
+      return;
+    }
     const registration = 'serviceWorker' in navigator ? await navigator.serviceWorker.getRegistration() : null;
     if (!registration) return;
     const now = localDateTime();
@@ -1955,7 +1985,8 @@ async function copyNote(id) {
   if (!note) return;
   const text = [(note.title || '').trim(), note.text].filter(Boolean).join('\n\n');
   try {
-    await navigator.clipboard.writeText(text);
+    if (NATIVE) await ask('copy', { text }, 3000);
+    else await navigator.clipboard.writeText(text);
     showToast('Texto copiado.');
   } catch {
     showToast('Não deu para copiar neste navegador.');
@@ -2085,7 +2116,7 @@ function syncPanel() {
       <div class="actions" style="margin-top:10px"><button class="btn primary" data-action="sync-login">Entrar</button></div>
     </section>
     <section class="panel">
-      ${googleReady() ? '<p class="help" style="margin:14px 0 6px">Ou, se você já ligou sua conta Google em outro aparelho:</p><div class="google-btn" id="google-login-btn"></div>' : ''}
+      ${googleWindows() ? '<p class="help" style="margin:14px 0 6px">Ou, se você já ligou sua conta Google em outro aparelho:</p><div class="google-btn" id="google-login-btn"></div>' : ''}
       <h3>Primeira vez</h3>
       <p>Crie a conta no aparelho que tem suas tarefas, preenchendo login e senha acima. Use ao menos 12 caracteres. Só existe uma conta, e a senha não pode ser recuperada pelo app.</p>
       <div class="field"><label for="sync-password-2">Repita a senha</label><input id="sync-password-2" type="password" autocomplete="new-password"></div>
@@ -2132,6 +2163,7 @@ const currentProfile = () => pickProfile({ ...state.settings, textSize: textSize
 let deviceNamePromise;
 function deviceName() {
   // O Chrome esconde o modelo do celular no User-Agent; só entrega quando o site pede.
+  if (NATIVE) return Promise.resolve(deviceLabel(navigator.userAgent, device.model, device.app || 'App Android'));
   deviceNamePromise ||= Promise.resolve(navigator.userAgentData?.getHighEntropyValues?.(['model']))
     .catch(() => null).then((info) => deviceLabel(navigator.userAgent, info?.model || ''));
   return deviceNamePromise;
@@ -2326,8 +2358,10 @@ function googleAccountPanel() {
   let body = '<p>Carregando…</p>';
   if (g?.error) body = `<p>${escapeHtml(g.error)}</p>`;
   else if (g?.google) {
-    body = `<p>Ligada a <b>${escapeHtml(g.google.email)}</b>. Nos outros aparelhos, toque em “Entrar com Google”. O login com senha continua valendo.</p>
+    body = `<p>Ligada a <b>${escapeHtml(g.google.email)}</b>. ${NATIVE ? 'Neste app, entre com login e senha; “Entrar com Google” vale no navegador.' : 'Nos outros aparelhos, toque em “Entrar com Google”. O login com senha continua valendo.'}</p>
       <div class="actions"><button class="btn small text danger" data-action="google-unlink">Desligar a conta Google</button></div>`;
+  } else if (!googleWindows()) {
+    return ''; // Ligar a conta exige a janela do Google.
   } else if (g) {
     body = `<p>Ligue sua conta Google para entrar nos outros aparelhos sem digitar a senha.</p><div class="google-btn" id="google-link-btn"></div>`;
   }
@@ -2358,7 +2392,7 @@ function drivePanel() {
   } else if (g) {
     body = `<p>Guarde uma cópia das tarefas no seu Google Drive todo dia, automaticamente, mesmo com o app fechado. O app só enxerga os arquivos que ele mesmo cria.</p>
       ${g.secretReady ? '' : '<p class="help-warning">Falta um passo no servidor (o segredo do Google). Veja o README.</p>'}
-      <button class="btn small primary" data-action="drive-connect" ${g.secretReady ? '' : 'disabled'}>Conectar Google Drive</button>`;
+      ${googleWindows() ? `<button class="btn small primary" data-action="drive-connect" ${g.secretReady ? '' : 'disabled'}>Conectar Google Drive</button>` : '<p class="help">Para conectar, abra o Afazeres no navegador.</p>'}`;
   }
   return `<section class="panel"><h3>Google Drive</h3>${body}</section>`;
 }
@@ -2401,9 +2435,14 @@ function notifySnoozed(problem) {
 
 /** O que impede este aparelho de avisar direito: 'denied', 'default', 'closed' (só com o app aberto), 'alarms' (reativar) ou nada. */
 function notifyProblem() {
-  if (!('Notification' in window) || !hasReminders()) return null;
-  if (Notification.permission === 'denied') return 'denied';
-  if (Notification.permission === 'default') return 'default';
+  const permission = notificationState();
+  if (permission === 'unsupported' || !hasReminders()) return null;
+  if (permission === 'denied') return 'denied';
+  if (NATIVE && state.sync?.token) {
+    // Aqui só os alarmes tocam com o app fechado. Ativar também pede a permissão, se faltar.
+    return state.alarms && !alarmsReady() ? 'native' : null;
+  }
+  if (permission === 'default') return 'default';
   if (state.sync?.token && pushSupported() && !state.push?.enabled && !alarmsReady()) return 'closed';
   if (alarmsUnlinked()) return 'alarms';
   return null;
@@ -2416,6 +2455,7 @@ function notifyWarning() {
     denied: ['Notificações bloqueadas neste aparelho', 'Os lembretes não vão tocar. Quem libera é o Android ou o navegador.', 'Como liberar', 'notify-help'],
     default: ['Notificações ainda não liberadas', 'Sem isso, os lembretes não tocam neste aparelho.', 'Liberar', 'notify-enable'],
     closed: ['Este aparelho só avisa com o app aberto', 'Com o app fechado ou o celular bloqueado, os lembretes não tocam aqui.', 'Ativar', 'notify-enable'],
+    native: ['Ative os alarmes deste celular', 'Sem eles, os lembretes só tocam com o app aberto.', 'Ativar', 'alarms-pair'],
     alarms: ['Ative os alarmes deste celular', 'Depois de entrar de novo na conta, é preciso ativá-los outra vez. Até lá, o mesmo lembrete pode chegar duas vezes.', 'Ativar', 'alarms-pair'],
   }[problem];
   const [title, sub, label, action] = text;
@@ -2431,28 +2471,34 @@ function notifyWarning() {
 
 /** Pede a permissão (se ainda dá) e liga os avisos com o app fechado, com a conta conectada. */
 async function enableNotifications() {
-  if (!('Notification' in window)) return;
-  if (Notification.permission === 'default') await Notification.requestPermission();
-  if (Notification.permission === 'denied') {
+  if (notificationState() === 'unsupported') return;
+  if (notificationState() === 'default') await requestNotifications();
+  if (notificationState() === 'denied') {
     render();
     openNotifyHelp();
     return;
   }
-  if (Notification.permission === 'granted' && state.sync?.token && pushSupported() && !state.push?.enabled) {
+  if (notificationState() === 'granted' && state.sync?.token && pushSupported() && !state.push?.enabled) {
     await togglePush(true);
     return;
   }
-  if (Notification.permission === 'granted') showToast('Pronto. Este aparelho avisa com o app aberto.');
+  if (notificationState() === 'granted') showToast('Pronto. Este aparelho avisa com o app aberto.');
   render();
 }
 
 function openNotifyHelp() {
+  if (NATIVE) {
+    openSheet('Liberar as notificações', [
+      ['Abrir as configurações do Android', () => { $('#dialog').close(); tell('settings'); }, { icon: 'bell' }],
+    ], '<ol class="notify-steps"><li>Toque no botão abaixo e ligue <b>Permitir notificações</b>.</li><li>Confira se <b>Lembretes</b> também está ligado.</li><li>Volte ao app.</li></ol>');
+    return;
+  }
   const installed = matchMedia('(display-mode: standalone)').matches || document.referrer.startsWith('android-app://');
   const steps = installed
     ? '<ol class="notify-steps"><li>Segure o ícone do <b>Afazeres</b> na tela inicial e toque em <b>Informações do app</b> (ⓘ).</li><li>Toque em <b>Notificações</b> e ligue <b>Permitir notificações</b>.</li><li>Volte ao app. Se o aviso continuar, abra Config. › Avisos e ligue “Receber neste aparelho”.</li></ol>'
     : '<ol class="notify-steps"><li>Toque no ícone ao lado do endereço (cadeado ou ajustes).</li><li>Em <b>Permissões</b> ou <b>Configurações do site</b>, ponha <b>Notificações</b> em <b>Permitir</b>.</li><li>Recarregue a página.</li></ol>';
   openSheet('Liberar as notificações', [
-    ['Já liberei', () => { $('#dialog').close(); render(); if (Notification.permission === 'granted') enableNotifications(); }, { icon: 'check' }],
+    ['Já liberei', () => { $('#dialog').close(); render(); if (notificationState() === 'granted') enableNotifications(); }, { icon: 'check' }],
   ], steps, { note: 'Em alguns celulares a economia de bateria também segura os avisos: em Informações do app › Bateria, escolha “Sem restrições”.' });
 }
 
@@ -2556,12 +2602,13 @@ function mountGoogle() {
     }
   }
   if (route.name !== 'settings' || !['conta', 'dados'].includes(route.id) || !googleReady()) return;
-  loadGoogle().catch(() => {});
+  if (googleWindows()) loadGoogle().catch(() => {});
   if (state.sync?.token && !state.googleFetching && (!state.google || Date.now() - (state.googleAt || 0) > 60000)) {
     state.googleFetching = true;
     state.googleAt = Date.now();
     refreshGoogleStatus().finally(() => { state.googleFetching = false; });
   }
+  if (!googleWindows()) return;
   renderGoogleButton($('#google-login-btn'), (credential) => loginWithGoogle(credential), 'signin_with').catch(() => {});
   renderGoogleButton($('#google-link-btn'), async (credential) => {
     try {
@@ -2704,11 +2751,13 @@ const ALARMS_APK = 14;
 const ALARMS_OFF_KEY = localKey('afazeres-alarmes-desligados'); // desligados de propósito, no botão Desativar
 
 function apkVersion() {
+  if (NATIVE) return device.version || ALARMS_APK;
   try { return Number(localStorage.getItem(APK_KEY) || 0); } catch { return 0; }
 }
 
 /** Aberto pelo APK? O 1.3 não manda a versão; ele se reconhece pela origem android-app://. */
 function noteApk(params) {
+  if (NATIVE) return; // Quem se apresenta é a ponte (js/native.js), e o service worker não fala com o Android.
   const version = Number(params.get('apk') || 0);
   const fromApk = document.referrer.startsWith('android-app://br.afazeres.app');
   try {
@@ -2738,6 +2787,7 @@ function alarmsUnlinked() {
 /** v46: a sessão mudou (entrou ou saiu): o estado dos alarmes era da outra. */
 function resetAlarms() {
   state.alarms = null;
+  if (NATIVE) tell('unpair');
   try { localStorage.setItem(ALARMS_KEY, ''); } catch { /* ok */ }
   loadAlarms();
 }
@@ -2753,8 +2803,8 @@ async function loadAlarms() {
     state.alarms = status;
     try { localStorage.setItem(ALARMS_KEY, status.active && status.ready ? 'ready' : ''); } catch { /* ok */ }
     if (status.active) try { localStorage.removeItem(ALARMS_OFF_KEY); } catch { /* ok */ }
-    db.put('meta', { id: 'device', apk: apkVersion(), alarms: !!(status.active && status.ready) }).catch(() => {});
-    if ((changed && currentRoute().name === 'settings') || unlinked !== alarmsUnlinked()) render();
+    if (!NATIVE) db.put('meta', { id: 'device', apk: apkVersion(), alarms: !!(status.active && status.ready) }).catch(() => {});
+    if ((changed && currentRoute().name === 'settings') || unlinked !== alarmsUnlinked() || (NATIVE && changed)) render();
   } catch { /* Servidor fora: fica o que estava. */ }
 }
 
@@ -2763,6 +2813,13 @@ async function pairAlarms() {
   try {
     const subscription = await currentSubscription().catch(() => null);
     const { code } = await callServer('/alarms/pair', { endpoint: subscription?.endpoint || null }, state.sync.token);
+    if (NATIVE) {
+      const { message } = await ask('pair', { code });
+      await loadAlarms();
+      render();
+      showToast(message);
+      return;
+    }
     const back = `${location.origin}${location.pathname}#settings/avisos`;
     state.alarmsPairing = Date.now();
     // A tela do Android é transparente: a página pode não perceber a volta. Confere algumas vezes.
@@ -2773,6 +2830,10 @@ async function pairAlarms() {
     showToast(error.message);
   }
 }
+
+// O app de tela própria não recebe push: o que muda em outro aparelho chega na próxima busca da agenda.
+const NATIVE_ALARMS_HELP = NATIVE
+  ? '<p class="help">O que você muda aqui vale na hora. O que muda em outro aparelho chega em cerca de 15 minutos, ou ao abrir o app.</p>' : '';
 
 function alarmsPanel() {
   const version = apkVersion();
@@ -2794,14 +2855,14 @@ function alarmsPanel() {
   const when = (ms) => `${formatDate(localDate(new Date(ms))).toLowerCase()} às ${localDateTime(new Date(ms)).slice(11)}`;
   const seen = status.lastSeen ? `agenda atualizada ${when(status.lastSeen)}` : 'agenda ainda não buscada';
   // v36: o APK 1.6 conta o que recebeu do site (a ponte) e quantas notificações resolvidas tirou do painel.
-  const bridge = status.bridge;
+  const bridge = NATIVE ? null : status.bridge;
   const bridgeLine = bridge ? `<p class="help">Ponte com o site (APK ${escapeHtml(bridge.apk || '')}): ${bridge.lastSignalAt ? `último sinal recebido ${escapeHtml(when(bridge.lastSignalAt))}` : 'nenhum sinal recebido ainda'} · ${bridge.calls || 0} ${bridge.calls === 1 ? 'notificação entregue' : 'notificações entregues'} pelo Chrome · ${bridge.cleared || 0} ${bridge.cleared === 1 ? 'resolvida tirada' : 'resolvidas tiradas'} do painel.</p>` : '';
   return `
     <section class="panel">${head}
       <p><b>${status.ready ? 'Ativos' : 'Ativados, mas o Android não deixou'}</b> neste celular (${escapeHtml(status.name || 'Android')}) · ${escapeHtml(seen)}.</p>
       ${status.ready
-    ? '<p class="help">Os avisos já agendados aqui não vêm de novo pelo push; os que chegam de outro aparelho entre uma atualização e outra continuam vindo por push.</p>'
-    : '<p class="help">Libere as notificações do Afazeres (e “Alarmes e lembretes”, se aparecer) nas configurações do Android e toque em Ativar de novo. Enquanto isso, os avisos seguem pelo push.</p>'}
+    ? NATIVE_ALARMS_HELP || '<p class="help">Os avisos já agendados aqui não vêm de novo pelo push; os que chegam de outro aparelho entre uma atualização e outra continuam vindo por push.</p>'
+    : `<p class="help">Libere as notificações do Afazeres (e “Alarmes e lembretes”, se aparecer) nas configurações do Android e toque em Ativar de novo.${NATIVE ? '' : ' Enquanto isso, os avisos seguem pelo push.'}</p>`}
       ${bridgeLine}
       <div class="fit-box"><div class="fit fit-pair">
         <button class="btn small" data-action="alarms-pair">${status.ready ? 'Atualizar agora' : 'Ativar de novo'}</button>
@@ -2828,9 +2889,9 @@ function batteryPanel() {
       <summary><span class="grow"><span class="lbl">Bateria${done ? ' · conferida neste aparelho' : ''}</span><small>Para os avisos chegarem com o app fechado e o celular parado</small></span>${ico('right')}</summary>
       <ol class="notify-steps battery-steps">
         <li><b>Afazeres:</b> segure o ícone na tela inicial › <b>Informações do app</b> (ⓘ) › <b>Bateria</b> › <b>Sem restrições</b>.</li>
-        <li><b>Chrome</b> (o app usa o Chrome por baixo): Configurações do Android › <b>Apps</b> › <b>Chrome</b> › <b>Bateria</b> › <b>Sem restrições</b>.</li>
-        <li><b>Samsung:</b> Configurações › <b>Bateria</b> (ou Cuidados com o dispositivo) › <b>Limites de uso em segundo plano</b> › <b>Apps que nunca entram em suspensão</b> › adicione o <b>Afazeres</b> e o <b>Chrome</b>. Confira também se eles não estão em "Apps em suspensão" ou "em suspensão profunda".</li>
-        <li>Depois, toque em <b>Testar com o app fechado</b>, bloqueie o celular e espere 1 minuto.</li>
+        ${NATIVE ? '' : `<li><b>Chrome</b> (o app usa o Chrome por baixo): Configurações do Android › <b>Apps</b> › <b>Chrome</b> › <b>Bateria</b> › <b>Sem restrições</b>.</li>`}
+        <li><b>Samsung:</b> Configurações › <b>Bateria</b> (ou Cuidados com o dispositivo) › <b>Limites de uso em segundo plano</b> › <b>Apps que nunca entram em suspensão</b> › adicione o <b>Afazeres</b>${NATIVE ? '' : ' e o <b>Chrome</b>'}. Confira também se ${NATIVE ? 'ele não está' : 'eles não estão'} em "Apps em suspensão" ou "em suspensão profunda".</li>
+        <li>${NATIVE ? 'Depois, crie um lembrete para daqui a 3 minutos, feche o app e bloqueie o celular.' : 'Depois, toque em <b>Testar com o app fechado</b>, bloqueie o celular e espere 1 minuto.'}</li>
       </ol>
       <label class="check-line"><input type="checkbox" id="battery-done" ${done ? 'checked' : ''}> Já conferi neste aparelho</label>
     </details>`;
@@ -2838,15 +2899,15 @@ function batteryPanel() {
 
 function pushPanel() {
   const settings = pushSettings();
-  const head = '<span class="lbl">Com o app fechado</span>';
-  if (!pushSupported()) return `<section class="panel">${head}<p>Este navegador não recebe avisos com o app fechado.</p></section>`;
+  const head = `<span class="lbl">${NATIVE ? 'Insistência e resumo' : 'Com o app fechado'}</span>`;
+  if (!pushSupported() && !NATIVE) return `<section class="panel">${head}<p>Este navegador não recebe avisos com o app fechado.</p></section>`;
   if (!state.sync?.token) return `<section class="panel">${head}<p>Os avisos saem do servidor de sincronização. Entre na sua conta, em Conta e sincronização, para ativar.</p></section>`;
   const on = !!state.push?.enabled;
   const devices = state.push?.devices;
   return `
     <section class="panel">
       ${head}
-      ${switchRow('push-enabled', 'Receber neste aparelho', on && devices ? `Aparelhos inscritos na conta: ${devices}` : 'Avisa com até 1 minuto de atraso', on)}
+      ${NATIVE ? '' : switchRow('push-enabled', 'Receber neste aparelho', on && devices ? `Aparelhos inscritos na conta: ${devices}` : 'Avisa com até 1 minuto de atraso', on)}
       <div class="sr" style="display:block"><span>Insistir a cada</span><small>Para as tarefas marcadas com “Insistir até eu reagir”, até ${INSIST_MAX} vezes</small>
         <div class="segments" role="group" aria-label="Intervalo da insistência" style="margin:8px 0 0">
           ${[5, 10, 15, 30].map((minutes) => `<button class="${minutes === settings.insistMinutes ? 'on' : ''}" data-action="set-insist" data-minutes="${minutes}" aria-pressed="${minutes === settings.insistMinutes}">${minutes} min</button>`).join('')}
@@ -2932,9 +2993,12 @@ const SETTINGS_PAGES = [
 ];
 
 function notificationState() {
+  if (NATIVE) return device.permission;
   const support = 'Notification' in window;
   return support ? Notification.permission : 'unsupported';
 }
+
+const requestNotifications = () => (NATIVE ? askPermission() : Notification.requestPermission());
 
 /** Painel de Config. no lugar do que fica desligado na demonstração (v31). */
 const demoOff = (heading, text) => `
@@ -2994,10 +3058,10 @@ function settingsView(page) {
     return `${title('Avisos')}
     <section class="panel">
       <div style="display:flex;align-items:center;gap:10px;margin-bottom:4px"><span class="list-dot" style="--dot:${status[1]}"></span><strong>${status[0]}</strong></div>
-      <p>${permission === 'denied' ? 'Libere nas configurações do navegador. ' : ''}Com o app aberto, os avisos chegam na hora. Os atrasados aparecem em destaque em Hoje.</p>
-      <div class="sr" style="display:block;border-top:1px solid var(--line);border-bottom:0;margin-bottom:6px"><span>Segundo botão do aviso</span><small>O Android mostra só dois botões: Concluir e este.</small>
+      <p>${permission === 'denied' ? `Libere nas configurações do ${NATIVE ? 'Android' : 'navegador'}. ` : ''}Com o app aberto, os avisos chegam na hora. Os atrasados aparecem em destaque em Hoje.</p>
+      ${NATIVE ? '' : `<div class="sr" style="display:block;border-top:1px solid var(--line);border-bottom:0;margin-bottom:6px"><span>Segundo botão do aviso</span><small>O Android mostra só dois botões: Concluir e este.</small>
         <div style="margin-top:8px">${segmented('Segundo botão do aviso', 'set-notify-second', [['tomorrow', 'Amanhã'], [
-          'snooze', `Adiar ${SNOOZE_MINUTES} min`]], notifySecond())}</div></div>
+          'snooze', `Adiar ${SNOOZE_MINUTES} min`]], notifySecond())}</div></div>`}
       <div class="actions">
         ${permission === 'default' ? `<button class="btn small primary" data-action="enable-notifications">${ico('bell')}Ativar notificações</button>` : ''}
         ${permission === 'granted' ? `<button class="btn small" data-action="test-notification">${ico('bell')}Enviar teste</button>` : ''}
@@ -3023,7 +3087,7 @@ function settingsView(page) {
     const backupPanel = DEMO ? demoOff('Backup · desligado na demonstração', 'No app de verdade: exportar e importar um arquivo de backup e o backup diário no Google Drive.') : `
     <section class="panel">
       <h3>Backup</h3>
-      <p>${backup} ${state.sync?.token ? 'As tarefas também ficam guardadas no servidor da sincronização.' : 'Sem conta, os dados ficam só neste aparelho: limpar os dados do navegador apaga tudo.'}</p>
+      <p>${backup} ${state.sync?.token ? 'As tarefas também ficam guardadas no servidor da sincronização.' : 'Sem conta, os dados ficam só neste aparelho: limpar os dados do ' + (NATIVE ? 'app' : 'navegador') + ' apaga tudo.'}</p>
       <div class="actions">
         <button class="btn small" data-action="export" style="flex:1">Exportar</button>
         <button class="btn small" data-action="import" style="flex:1">Importar</button>
@@ -3053,7 +3117,7 @@ function settingsView(page) {
   const subtitles = {
     geral: `Abre em ${startName} · lembrar às ${defaultRemindTime()}`,
     aparencia: `${modeName} · ${accentName} · letra ${sizeName}`,
-    avisos: `${notify}${state.push?.enabled ? ' · também com o app fechado' : ''}`,
+    avisos: `${notify}${(NATIVE ? alarmsReady() : state.push?.enabled) ? ' · também com o app fechado' : ''}`,
     conta: DEMO ? 'Desligado na demonstração' : (state.sync?.token ? `Conectado como ${state.sync.login}` : 'Não conectado: as tarefas ficam só aqui'),
     dados: DEMO ? 'Limpeza da lixeira e das concluídas' : (driveLate() ? 'Backup do Google Drive atrasado' : 'Backup, limpeza da lixeira e das concluídas'),
   };
@@ -3164,6 +3228,22 @@ function paintChrome() {
   const demoBar = DEMO && $('.demo-bar');
   if (demoBar) color = getComputedStyle(demoBar).backgroundColor;
   if (meta && color) meta.content = color;
+  if (NATIVE && color) {
+    // As faixas do Android, em cima e embaixo, nas cores da tela.
+    const bars = { top: hexColor(color), bottom: CHROME[document.documentElement.dataset.mode === 'dark' ? 'dark' : 'light'] };
+    if (JSON.stringify(bars) !== state.barsSent) {
+      state.barsSent = JSON.stringify(bars);
+      tell('bars', bars);
+    }
+  }
+}
+
+/** Qualquer cor do CSS (inclusive a de color-mix) em #RRGGBB, que o Android entende. */
+function hexColor(color) {
+  const context = document.createElement('canvas').getContext('2d');
+  context.fillStyle = color;
+  context.fillRect(0, 0, 1, 1);
+  return `#${[...context.getImageData(0, 0, 1, 1).data].slice(0, 3).map((part) => part.toString(16).padStart(2, '0')).join('')}`;
 }
 
 /** Próximos › Lista rolado até o dia tocado na faixa da semana (ou o primeiro depois dele). */
@@ -3564,10 +3644,10 @@ function openTask(id, { isNew = false } = {}) {
     task.deletedAt && `Na lixeira desde ${stampText(task.deletedAt)}`,
     task.occurrence?.when && `Mudada só desta vez: o normal seria ${formatDate(task.occurrence.when).toLowerCase()}${task.occurrence.remindAt ? ` às ${task.occurrence.remindAt.slice(11)}` : ''}`,
   ].filter(Boolean).join(' · ');
-  const granted = 'Notification' in window && Notification.permission === 'granted';
+  const granted = notificationState() === 'granted';
   notifyHint = 'Só um sinal no app. Para receber notificação, ative em Config. › Avisos.';
   if (granted) {
-    notifyHint = state.push?.enabled
+    notifyHint = (NATIVE ? alarmsReady() : state.push?.enabled)
       ? 'Avisa com o app fechado.'
       : 'Avisa com o app aberto. Para avisar com ele fechado, ative em Config. › Avisos.';
   }
@@ -4661,12 +4741,21 @@ async function exportData() {
     notes: state.notes,
     settings: state.settings,
   };
-  const url = URL.createObjectURL(new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' }));
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = `tarefas-backup-${today()}.json`;
-  link.click();
-  URL.revokeObjectURL(url);
+  const text = JSON.stringify(payload, null, 2);
+  const name = `tarefas-backup-${today()}.json`;
+  if (NATIVE) {
+    // A WebView não baixa arquivos: o Android pergunta onde salvar.
+    const { saved, error } = await ask('export', { name, text });
+    if (error) showToast(error);
+    if (!saved) return;
+  } else {
+    const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = name;
+    link.click();
+    URL.revokeObjectURL(url);
+  }
   await saveSettings({ lastExport: payload.exportedAt });
   render();
   showToast('Backup exportado.');
@@ -4898,7 +4987,7 @@ function showToast(message, undo) {
 }
 
 const darkScheme = matchMedia('(prefers-color-scheme: dark)');
-const prefersDark = () => darkScheme.matches;
+const prefersDark = () => (NATIVE && device.dark !== null ? device.dark : darkScheme.matches);
 
 function applyTheme() {
   const root = document.documentElement;
@@ -5212,7 +5301,7 @@ const clickActions = {
   'edit-list': (el) => openListDialog(el.dataset.id),
   'delete-list': (el) => openDeleteList(el.dataset.id),
   'enable-notifications': async () => {
-    await Notification.requestPermission();
+    await requestNotifications();
     render();
   },
   'notify-enable': () => enableNotifications(),
@@ -5220,8 +5309,9 @@ const clickActions = {
   'alarms-revoke': async () => {
     try {
       state.alarms = await callServer('/alarms/revoke', {}, state.sync.token);
+      if (NATIVE) tell('unpair');
       try { localStorage.setItem(ALARMS_KEY, ''); localStorage.setItem(ALARMS_OFF_KEY, '1'); } catch { /* ok */ }
-      showToast('Alarmes deste celular desativados. Os avisos seguem pelo push.');
+      showToast(`Alarmes deste celular desativados. ${NATIVE ? 'Os lembretes só tocam com o app aberto.' : 'Os avisos seguem pelo push.'}`);
     } catch (error) {
       showToast(error.message);
     }
@@ -5936,6 +6026,32 @@ function mountDemoBar() {
   document.body.prepend(bar);
 }
 
+/* ---------- App Android de tela própria ---------- */
+
+/** Voltar do Android com uma janela aberta: faz o mesmo que o Chrome (avisa a janela e, se ela deixar, fecha). */
+function closeTopDialog() {
+  const dialog = $('#dialog');
+  if (!dialog.open) return false;
+  if (dialog.dispatchEvent(new Event('cancel', { cancelable: true }))) dialog.close();
+  return true;
+}
+
+/** Faz agora ou, se houver uma tarefa com mudanças não salvas na tela, depois de a pessoa decidir. */
+function whenDialogCloses(action) {
+  const dialog = $('#dialog');
+  if (dialog.open) closeDialog();
+  if (!dialog.open) action();
+  else dialog.addEventListener('close', () => whenDialogCloses(action), { once: true });
+}
+
+if (NATIVE) {
+  listen('info', () => { applyTheme(); render(); });
+  listen('back', ({ id }) => tell('back', { id, handled: closeTopDialog() }));
+  listen('open', ({ hash }) => { location.hash = hash; });
+  listen('new', () => whenDialogCloses(() => openAnotar()));
+  listen('share', ({ title, text }) => whenDialogCloses(() => createFromShare(title.trim(), text.trim(), '')));
+}
+
 async function start() {
   await db.openDb(DEMO ? DEMO_DB : 'tarefas', {
     onBlocked: () => { $('#view').innerHTML = '<p class="empty">Atualizando os dados deste aparelho… Feche as outras abas ou janelas do app para terminar.</p>'; },
@@ -5958,6 +6074,8 @@ async function start() {
     const hash = { upcoming: '#upcoming', lists: '#lists', inbox: `#list/${INBOX}` }[start];
     if (hash) history.replaceState(null, '', `${location.pathname}${location.search}${hash}`);
   }
+  await hello();
+  if (NATIVE) applyTheme();
   handleRoute();
   if (shared.some(Boolean)) await createFromShare(...shared);
   else if (wantsNew) openAnotar();

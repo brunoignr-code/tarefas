@@ -41,6 +41,7 @@ final class Alarms {
     static final String CHANNEL = "lembretes";
     static final String ACTION_ALARM = "br.afazeres.app.ALARME";
     static final String ACTION_DO = "br.afazeres.app.ACAO";
+    static final String RESTORED = "restored";
     private static final String PREFS = "alarmes";
     private static final long HOUR = 3_600_000L;
     private static final long REFRESH_GAP = 60_000L;
@@ -151,7 +152,9 @@ final class Alarms {
             String tag = sbn.getTag();
             if (tag == null || sbn.getId() != 1 || !CHANNEL.equals(sbn.getNotification().getChannelId())) continue;
             Long until = clear.get(tag);
-            boolean resolvedHere = due != null && !due.contains(tag) && sbn.getPostTime() <= dueAt;
+            // A devolvida ao painel pelo botão do app pode não estar mais pendente: quem a tira é o próprio site.
+            boolean restored = sbn.getNotification().extras.getBoolean(RESTORED);
+            boolean resolvedHere = due != null && !restored && !due.contains(tag) && sbn.getPostTime() <= dueAt;
             if ((until != null && sbn.getPostTime() <= until) || resolvedHere) {
                 nm.cancel(tag, 1);
                 n++;
@@ -277,11 +280,13 @@ final class Alarms {
         return taskId.isEmpty() || "null".equals(taskId) ? item.optString("key") : taskId;
     }
 
-    /** Abre o app (o site no Chrome, como o ícone faz) já na tela indicada. */
+    /** Abre o app, como o ícone faz, já na tela indicada: o site no Chrome (TWA) ou na tela própria (WebView). */
     static PendingIntent openApp(Context c, String hash, int requestCode) {
         Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(c.getString(R.string.launchUrl) + hash))
-                .setPackage(c.getPackageName())
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        // A tela própria não se oferece para os links do site (são do app atual): é chamada pelo nome.
+        if (BuildConfig.TELA_PROPRIA) intent.setClassName(c, "br.afazeres.app.TelaActivity");
+        else intent.setPackage(c.getPackageName());
         return PendingIntent.getActivity(c, requestCode, intent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
 
@@ -316,7 +321,14 @@ final class Alarms {
                 .setCategory(Notification.CATEGORY_REMINDER)
                 // v34: tocar na notificação abre a tarefa (antes abria Hoje).
                 .setContentIntent(openApp(c, task ? "#notif/open/" + Uri.encode(taskId) : "#today", code));
-        if (task) {
+        // Pedidas pelo site na tela própria: sem som (a pessoa já está no app) ou devolvidas ao painel.
+        if (item.optBoolean("silent")) builder.setGroup("quieto:" + key).setGroupAlertBehavior(Notification.GROUP_ALERT_SUMMARY);
+        if (item.optBoolean(RESTORED)) {
+            android.os.Bundle extras = new android.os.Bundle();
+            extras.putBoolean(RESTORED, true);
+            builder.addExtras(extras);
+        }
+        if (task && !item.optBoolean("noButtons")) {
             builder.addAction(action(c, item, "done", "Concluir", code + 1));
             builder.addAction(action(c, item, "tomorrow", "Amanhã", code + 2));
             builder.addAction(action(c, item, "snooze", "Adiar 10 min", code + 3));

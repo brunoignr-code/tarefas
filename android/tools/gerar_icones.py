@@ -65,7 +65,7 @@ mask = Image.new('L', (size, size), 0)
 ImageDraw.Draw(mask).rounded_rectangle((0, 0, size - 1, size - 1), radius=76, fill=255)
 splash.putalpha(mask)
 (RES / 'drawable-nodpi').mkdir(parents=True, exist_ok=True)
-splash.save(RES / 'drawable-nodpi' / 'splash.png')
+splash.save(pathlib.Path('app/src/atual/res/drawable-nodpi/splash.png'))
 
 (RES / 'mipmap-anydpi').mkdir(parents=True, exist_ok=True)
 (RES / 'mipmap-anydpi' / 'ic_launcher.xml').write_text('''<?xml version="1.0" encoding="utf-8"?>

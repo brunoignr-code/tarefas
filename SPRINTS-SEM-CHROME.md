@@ -2,7 +2,7 @@
 
 Escrito em 25/12/2026, com o app na v46, o servidor na v47 e o APK 1.6.
 
-**Situação:** sprint 1 publicado em 26/12/2026 (v48); falta conferir nos aparelhos reais. Os outros não começaram.
+**Situação:** sprint 1 publicado em 26/12/2026 (v48), com a recuperação confirmada no celular. Sprint 2: app de teste gerado (`afazeres-teste-1.apk`) e site publicado em 26/12/2026 (v49); falta instalar e testar no celular. Os sprints 3 e 4 não começaram.
 
 ## Objetivo
 
@@ -49,7 +49,7 @@ Cada aparelho guarda na conta um perfil com as próprias preferências, e por is
 
 ### Pronto quando
 
-- [ ] Sair da conta e entrar de novo em um celular traz as configurações de volta.
+- [x] Sair da conta e entrar de novo em um celular traz as configurações de volta.
 - [ ] Mudar a letra no celular não muda a do notebook.
 
 ---
@@ -64,14 +64,15 @@ O APK passa a mostrar o site em uma tela própria (WebView) em vez de abrir o Ch
 
 ### Claude
 
-- [ ] Criar a tela própria e a versão de teste, com outro nome de pacote.
-- [ ] Ligar o site direto aos alarmes do Android, sem a ponte pelo Chrome.
-- [ ] Refazer o que o Chrome fazia: botão voltar, compartilhar, atalhos, exportar e importar.
-- [ ] Conferir o uso sem internet.
-- [ ] Esconder o login com Google nesse app, porque o Google o bloqueia em WebView.
+- [x] Criar a tela própria e a versão de teste, com outro nome de pacote.
+- [x] Ligar o site direto aos alarmes do Android, sem a ponte pelo Chrome.
+- [x] Refazer o que o Chrome fazia: botão voltar, compartilhar, atalhos, exportar e importar.
+- [x] Conferir o uso sem internet (no PC; no celular, falta).
+- [x] Esconder o login com Google nesse app, porque o Google o bloqueia em WebView.
 
 ### Bruno
 
+- [x] Autorizar a publicação da v49, antes de instalar o app de teste.
 - [ ] Guardar fora do PC uma cópia protegida de `C:\Python - local\chaves-android`. Sem a chave, não dá para atualizar o app sem desinstalar.
 - [ ] Instalar o app de teste em um celular e entrar com login e senha.
 - [ ] Nesse celular, desativar os alarmes e "Receber neste aparelho" no app atual, para não tocar em dobro.

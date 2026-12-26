@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  "Afazeres Teste" (sprint 2): o mesmo site, em uma tela própria (WebView), com os dados no próprio app.
+  Não pega os links do site nem os afazeres://, que continuam sendo do app atual.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- O toque curto ao segurar uma tarefa (navigator.vibrate) -->
+    <uses-permission android:name="android.permission.VIBRATE" />
+
+    <!-- allowBackup desligado: a conta conectada não vai parar em outro celular pelo backup do Android. -->
+    <application
+        android:allowBackup="false"
+        android:enableOnBackInvokedCallback="true"
+        android:label="@string/launcherName"
+        android:theme="@style/Tela"
+        tools:replace="android:allowBackup,android:label,android:theme"
+        tools:targetApi="tiramisu">
+
+        <activity
+            android:name=".TelaActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboard|keyboardHidden|navigation|uiMode|fontScale|locale|layoutDirection">
+
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
+
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+
+            <!-- Compartilhar de outros apps -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

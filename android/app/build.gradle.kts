@@ -17,13 +17,32 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "br.afazeres.app"
         minSdk = 29
         targetSdk = 36
-        versionCode = 7
-        versionName = "1.6"
         // v30: servidor dos alarmes nativos (pareamento, agenda e botões da notificação).
         buildConfigField("String", "ALARM_SERVER", "\"https://tarefas-sync.brunoignr-code.workers.dev\"")
+    }
+
+    // Dois apps no mesmo projeto, com os alarmes em comum (src/main). Cada um tem o próprio nome de
+    // pacote: ficam lado a lado no celular, sem dividir dados, alarmes nem links.
+    flavorDimensions += "casca"
+    productFlavors {
+        // O app de sempre: o site dentro do Chrome (TWA).
+        create("atual") {
+            dimension = "casca"
+            applicationId = "br.afazeres.app"
+            versionCode = 7
+            versionName = "1.6"
+            buildConfigField("boolean", "TELA_PROPRIA", "false")
+        }
+        // "Afazeres Teste" (sprint 2): o site em uma WebView do próprio app, sem o Chrome.
+        create("proprio") {
+            dimension = "casca"
+            applicationId = "br.afazeres.teste"
+            versionCode = 1
+            versionName = "2.0-teste1"
+            buildConfigField("boolean", "TELA_PROPRIA", "true")
+        }
     }
 
     buildFeatures { buildConfig = true }
@@ -58,5 +77,6 @@ android {
 }
 
 dependencies {
-    implementation("com.google.androidbrowserhelper:androidbrowserhelper:2.6.2")
+    "atualImplementation"("com.google.androidbrowserhelper:androidbrowserhelper:2.6.2")
+    "proprioImplementation"("androidx.webkit:webkit:1.14.0")
 }

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="fundoTela">#F3F8F3</color>
+    <color name="textoTela">#1D2B24</color>
+    <!-- Ícone em terracota, para não confundir com o app atual (verde) -->
+    <color name="iconeTeste">#B23F26</color>
+</resources>

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="launcherName">Afazeres Teste</string>
+    <!-- O site reconhece este app pela ponte (js/native.js), sem nada no endereço. -->
+    <string name="launchUrl">https://brunoignr-code.github.io/tarefas/</string>
+    <string name="semSite">Não deu para abrir o Afazeres.\n\nNa primeira vez é preciso ter internet. Depois, ele abre também sem ela.</string>
+    <string name="semWebView">O “Android System WebView” deste celular está desatualizado.\n\nAtualize-o na Play Store e abra o app de novo.</string>
+    <string name="tentarDeNovo">Tentar de novo</string>
+</resources>

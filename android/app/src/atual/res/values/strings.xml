@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="launcherName">Afazeres</string>
+    <!-- ?apk=16: o app web sabe que este APK tem alarmes nativos (v30), a ponte de sinais (v34) e a reserva dela (v36). -->
+    <string name="launchUrl">https://brunoignr-code.github.io/tarefas/?apk=16</string>
+    <string name="assetStatements" translatable="false">[{\"relation\": [\"delegate_permission/common.handle_all_urls\"], \"target\": {\"namespace\": \"web\", \"site\": \"https://brunoignr-code.github.io\"}}]</string>
+    <string name="shareTarget" translatable="false">{\"action\": \"https://brunoignr-code.github.io/tarefas/\", \"method\": \"GET\", \"params\": {\"title\": \"share-title\", \"text\": \"share-text\", \"url\": \"share-url\"}}</string>
+</resources>

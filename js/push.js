@@ -2,8 +2,10 @@
 import { SYNC_URL } from './sync.js';
 import { buildSchedule, normalizePushSettings } from './push-core.js';
 import { DEMO } from './demo.js';
+import { NATIVE } from './native.js';
 
-export const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+// No app de tela própria não há push do navegador: quem avisa são os alarmes do Android.
+export const pushSupported = () => !NATIVE && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
 
 // Uma requisição presa (rede ruim no celular) não pode travar a sincronização nem os avisos.
 const REQUEST_TIMEOUT_MS = 20000;
