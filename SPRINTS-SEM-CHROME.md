@@ -2,7 +2,7 @@
 
 Escrito em 25/12/2026, com o app na v46, o servidor na v47 e o APK 1.6.
 
-**Situação:** sprint 1 pronto e testado no PC em 26/12/2026 (v48), ainda não publicado. Os outros não começaram.
+**Situação:** sprint 1 publicado em 26/12/2026 (v48); falta conferir nos aparelhos reais. Os outros não começaram.
 
 ## Objetivo
 
@@ -44,7 +44,7 @@ Cada aparelho guarda na conta um perfil com as próprias preferências, e por is
 
 ### Bruno
 
-- [ ] Autorizar a implantação do servidor e a publicação do app, nessa ordem.
+- [x] Autorizar a implantação do servidor e a publicação do app, nessa ordem.
 - [ ] Abrir o app atualizado em cada aparelho uma vez, para salvar o perfil.
 
 ### Pronto quando
