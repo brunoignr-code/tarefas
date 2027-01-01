@@ -76,9 +76,17 @@ Em Config. > Lembretes com o app fechado, marque "Receber neste aparelho" em cad
 
 ## Estado do projeto (26 de dezembro de 2026, v50)
 
+### Servidor v50.1 (implantado em 1º de janeiro de 2027, versão db01e7e6; anterior b8442fe7)
+
+Concluir na notificação dizia "Sem conexão agora" com internet: o servidor respondia "Erro no servidor." em 1 ms (29 bytes nas métricas da Cloudflare), mais de 20 vezes em 1º/01, a partir de 11:59 UTC. O APK mostra "Sem conexão" para qualquer falha.
+
+- **Causa provável (não comprovada, os registros de erro estavam desligados):** `ensureTables` e `ensureSessionColumns` guardavam a promessa do preparo do banco, e pedidos diferentes esperavam a mesma. Há um defeito relatado na Cloudflare (workerd #8228) em que isso falha com "Cannot perform I/O on behalf of a different request".
+- **Correção:** guardam só um sinal de pronto; cada pedido faz o próprio preparo. Não dividir promessas entre pedidos no servidor.
+- **Falta confirmar:** que os erros pararam com o uso real. Se voltarem, ligar os registros (Workers Logs) para ler a mensagem. A falha de 31/12 não apareceu nas métricas com esse padrão.
+
 ### v50 (app, servidor e "Afazeres Teste" 2): reserva dos alarmes pelo Firebase
 
-Servidor implantado em 26/12 (versão b8442fe7; anterior e92a194a), antes do app; código, banco D1, segredos e cron conferidos. App publicado em seguida. Testado só no PC, com um celular e um Firebase simulados.
+Servidor implantado em 26/12 (versão b8442fe7; anterior e92a194a), antes do app; código, banco D1, segredos e cron conferidos. App publicado em seguida. Testado no PC com celular e Firebase simulados e, em 1º/01/2027, no celular com o `afazeres-teste-2.apk`: alarme em modo avião, lembrete criado no notebook, notificação resolvida em outro celular e dados do Chrome apagados.
 
 - O alarme do Android continua sendo o principal. O servidor manda ao celular um sinal vazio, sem título nem texto, e o app busca a agenda em `/alarms/list`. O texto do lembrete vem só do servidor.
 - Dois motivos para o sinal: a agenda dos próximos 3 dias mudou em outro aparelho (na hora; edições seguidas saem no minuto seguinte), ou venceu um lembrete que o celular não confirmou como agendado.

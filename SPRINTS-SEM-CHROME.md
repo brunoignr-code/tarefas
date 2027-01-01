@@ -2,7 +2,7 @@
 
 Escrito em 25/12/2026, com o app na v46, o servidor na v47 e o APK 1.6.
 
-**Situação:** sprint 1 publicado em 26/12/2026 (v48), com a recuperação confirmada no celular. Sprint 2: app de teste gerado (`afazeres-teste-1.apk`) e site publicado em 26/12/2026 (v49); falta instalar e testar no celular. Sprint 3: código pronto e testado no PC (v50), ainda sem publicar; projeto criado no Firebase e `afazeres-teste-2.apk` gerado; chave guardada na Cloudflare e servidor e site publicados (v50); falta testar no celular. O sprint 4 não começou.
+**Situação:** sprint 1 publicado em 26/12/2026 (v48), com a recuperação confirmada no celular. Sprint 2 (v49): app de teste publicado e aprovado no celular em 1º/01/2027; falta testar teclado, voltar, compartilhar, exportar e importar. Sprint 3 (v50; servidor corrigido na v50.1): publicado, com o `afazeres-teste-2.apk` aprovado nos testes principais em 1º/01/2027; falta acompanhar alguns dias sem lembrete em dobro. O sprint 4 não começou.
 
 ## Objetivo
 
@@ -74,14 +74,14 @@ O APK passa a mostrar o site em uma tela própria (WebView) em vez de abrir o Ch
 
 - [x] Autorizar a publicação da v49, antes de instalar o app de teste.
 - [ ] Guardar fora do PC uma cópia protegida de `C:\Python - local\chaves-android`. Sem a chave, não dá para atualizar o app sem desinstalar.
-- [ ] Instalar o app de teste em um celular e entrar com login e senha.
-- [ ] Nesse celular, desativar os alarmes e "Receber neste aparelho" no app atual, para não tocar em dobro.
+- [x] Instalar o app de teste em um celular e entrar com login e senha.
+- [x] Nesse celular, desativar os alarmes e "Receber neste aparelho" no app atual, para não tocar em dobro.
 
 ### Pronto quando
 
-- [ ] Limpar os dados do Chrome não desconecta o app de teste nem muda as configurações.
+- [x] Limpar os dados do Chrome não desconecta o app de teste nem muda as configurações (1º/01/2027).
 - [ ] Teclado, gesto de voltar, compartilhar, exportar e importar funcionam no celular.
-- [ ] Um lembrete criado no próprio celular toca na hora.
+- [x] Um lembrete criado no próprio celular toca na hora (1º/01/2027).
 
 ---
 
@@ -99,8 +99,8 @@ Quando algo muda, o servidor avisa o celular pelo Firebase, e o app refaz os ala
 
 ### Claude
 
-- [ ] Conectar o APK e o servidor ao Firebase (APK e servidor prontos; falta comprovar no celular).
-- [x] Refazer os alarmes e tirar notificações já resolvidas ao receber um aviso (no PC, simulado; no celular, falta).
+- [x] Conectar o APK e o servidor ao Firebase (1º/01/2027: notificação concluída em outro celular sumiu quase na hora, com o app fechado).
+- [x] Refazer os alarmes e tirar notificações já resolvidas ao receber um aviso (comprovado no celular).
 - [x] Evitar lembretes em dobro entre alarme e reserva (no PC, simulado; no celular, falta).
 - [x] Mostrar um alerta no app quando os alarmes estiverem desligados ou sem permissão.
 
@@ -111,9 +111,9 @@ Quando algo muda, o servidor avisa o celular pelo Firebase, e o app refaz os ala
 
 ### Pronto quando
 
-- [ ] O alarme toca com o celular parado e sem internet.
-- [ ] Um lembrete criado no notebook para dali a 5 minutos toca no celular.
-- [ ] Uma tarefa concluída em um aparelho some das notificações do outro.
+- [x] O alarme toca com o celular parado e sem internet (1º/01/2027: modo avião, app fechado e tela bloqueada por poucos minutos; falta ver depois de horas parado).
+- [x] Um lembrete criado no notebook para dali a 5 minutos toca no celular (1º/01/2027, uma vez só).
+- [x] Uma tarefa concluída em um aparelho some das notificações do outro (1º/01/2027).
 - [ ] Nenhum lembrete chega em dobro.
 
 ---

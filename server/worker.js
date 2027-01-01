@@ -692,24 +692,22 @@ const validProof = (proof) => typeof proof === 'string' && /^[0-9a-f]{64}$/.test
 /* ---------- Sessões: validade, nome do aparelho e sair dos outros ---------- */
 
 // Colunas novas da v21 (last_used e name). ALTER falha se a coluna já existe: tudo bem.
-let sessionColumnsReady;
+// v50.1: só um sinal de pronto, nunca a promessa. Um pedido que espera a promessa criada por outro pode
+// falhar na Cloudflare ("Cannot perform I/O on behalf of a different request"). Repetir o preparo não faz mal.
+let sessionColumnsReady = false;
 async function addColumn(env, sql) {
   try {
     await env.DB.prepare(sql).run();
   } catch { /* coluna já existe */ }
 }
-const ensureSessionColumns = (env) => {
-  sessionColumnsReady ||= (async () => {
-    await addColumn(env, 'ALTER TABLE sessions ADD COLUMN last_used INTEGER');
-    await addColumn(env, 'ALTER TABLE sessions ADD COLUMN name TEXT');
-    // Sessões de antes da v21 contam a partir de agora: nenhuma cai na troca.
-    await env.DB.prepare('UPDATE sessions SET last_used = ? WHERE last_used IS NULL').bind(Date.now()).run();
-  })().catch((error) => {
-    sessionColumnsReady = null;
-    throw error;
-  });
-  return sessionColumnsReady;
-};
+async function ensureSessionColumns(env) {
+  if (sessionColumnsReady) return;
+  await addColumn(env, 'ALTER TABLE sessions ADD COLUMN last_used INTEGER');
+  await addColumn(env, 'ALTER TABLE sessions ADD COLUMN name TEXT');
+  // Sessões de antes da v21 contam a partir de agora: nenhuma cai na troca.
+  await env.DB.prepare('UPDATE sessions SET last_used = ? WHERE last_used IS NULL').bind(Date.now()).run();
+  sessionColumnsReady = true;
+}
 
 /** "Android · Chrome", "Windows · Edge"... a partir do navegador que abriu a sessão. */
 function deviceName(request) {
@@ -979,9 +977,10 @@ const DEFAULT_PUSH_SETTINGS = { digest: false, digestTime: '08:00', insistMinute
 // sai do painel de notificações dos outros. Vale para o que tocou nas últimas 12 horas.
 const CLEAR_LOOKBACK_MS = 12 * 3600000;
 
-let tablesReady;
-const ensureTables = (env) => {
-  tablesReady ||= env.DB.batch([
+let tablesReady = false; // v50.1: como sessionColumnsReady, sem promessa dividida entre pedidos
+async function ensureTables(env) {
+  if (tablesReady) return;
+  await env.DB.batch([
     env.DB.prepare('CREATE TABLE IF NOT EXISTS push_subs (id TEXT PRIMARY KEY, endpoint TEXT NOT NULL, created_at INTEGER NOT NULL)'),
     env.DB.prepare(`CREATE TABLE IF NOT EXISTS push_queue (key TEXT PRIMARY KEY, at INTEGER NOT NULL, sent_at INTEGER,
       task_id TEXT, kind TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL)`),
@@ -995,16 +994,14 @@ const ensureTables = (env) => {
     // do Android e o sinal por enviar (wake: 0 nada, 1 a agenda mudou, 2 lembrete sem alarme).
     env.DB.prepare(`CREATE TABLE IF NOT EXISTS alarm_push (device_id TEXT PRIMARY KEY, fid TEXT, can_notify INTEGER NOT NULL DEFAULT 0,
       exact INTEGER NOT NULL DEFAULT 0, wake INTEGER NOT NULL DEFAULT 0, wake_since INTEGER, wake_at INTEGER)`),
-  ]).then(() => addColumn(env, 'ALTER TABLE push_subs ADD COLUMN session_hash TEXT'))
-    // v34: o aparelho entende o aviso de "limpar" (service worker novo). Os antigos não recebem esse push.
-    .then(() => addColumn(env, 'ALTER TABLE push_subs ADD COLUMN clear_ok INTEGER'))
-    // v36: registro da ponte do site para o APK (o que o Android recebeu), mostrado em Config. › Avisos.
-    .then(() => addColumn(env, 'ALTER TABLE alarm_devices ADD COLUMN bridge TEXT')).catch((error) => {
-    tablesReady = null;
-    throw error;
-  });
-  return tablesReady;
-};
+  ]);
+  await addColumn(env, 'ALTER TABLE push_subs ADD COLUMN session_hash TEXT');
+  // v34: o aparelho entende o aviso de "limpar" (service worker novo). Os antigos não recebem esse push.
+  await addColumn(env, 'ALTER TABLE push_subs ADD COLUMN clear_ok INTEGER');
+  // v36: registro da ponte do site para o APK (o que o Android recebeu), mostrado em Config. › Avisos.
+  await addColumn(env, 'ALTER TABLE alarm_devices ADD COLUMN bridge TEXT');
+  tablesReady = true;
+}
 
 const b64url = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes)))
   .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
